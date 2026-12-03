@@ -22,6 +22,7 @@
   --c-food: #00b894;
   --c-weight: #6a4ce2;
   --c-move: #ee7fac;
+  --c-water: #2a9fd6;
 
   --good: #0aac23;
   --good-text: #006c10;
@@ -54,6 +55,7 @@
     --c-food: #00a888;
     --c-weight: #9887ef;
     --c-move: #e24d8b;
+    --c-water: #3fb0e6;
 
     --good-text: #53c556;
     --crit-text: #eb6263;
@@ -1531,4 +1533,36 @@ details.tbl summary {
 body.locked #toast {
   top: calc(var(--safe-top) + 12px);
   bottom: auto;
+}
+
+/* ---------- вода: кружок = бутылка 250 мл ---------- */
+.drops {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin: 12px 0 8px;
+}
+
+.drop {
+  aspect-ratio: 1;
+  width: 100%;
+  min-height: 32px;
+  border: 2px solid var(--c);
+  border-radius: 50%;
+  background: none;
+  opacity: 0.45;
+  transition: transform 0.08s, background 0.12s, opacity 0.12s;
+}
+
+.drop.on {
+  background: var(--c);
+  opacity: 1;
+}
+
+.drop.extra {
+  border-style: dashed;
+}
+
+.drop:active {
+  transform: scale(0.9);
 }

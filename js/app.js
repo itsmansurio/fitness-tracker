@@ -17,6 +17,8 @@ import { estimateMeal, MODELS } from './ai.js';
 // версии, каких-то новых полей в данных может не оказаться — заводим их здесь.
 function patchState(st) {
   st.activity ||= {};
+  st.water ||= {};
+  st.targets.water ??= 8;
   st.targets.move ??= 300;
   st.targets.steps ??= 7000;
   if (!('goalKg' in st.profile)) st.profile.goalKg = null;
@@ -260,6 +262,30 @@ function activityCard(k) {
     </section>`;
 }
 
+// Карточка «Вода»: кружок = одна бутылка 250 мл. Нажал на пустой — отметил выпитым
+// (вместе со всеми до него), нажал на последний закрашенный — снял отметку.
+function waterCard(k) {
+  const goal = S.targets.water;
+  if (!goal) return '';
+  const n = S.water[k] || 0;
+  const total = Math.min(Math.max(goal, n), 16);
+  const dots = Array.from({ length: total }, (_, i) => {
+    const on = i < n;
+    const label = on && i === n - 1 ? 'Снять отметку с последней бутылки' : `Выпито ${i + 1} ${plural(i + 1, ['бутылка', 'бутылки', 'бутылок'])}`;
+    return `<button class="drop ${on ? 'on' : ''} ${i >= goal ? 'extra' : ''}" data-act="water" data-v="${i + 1}" aria-label="${label}" aria-pressed="${on}"></button>`;
+  }).join('');
+  const liters = num((n * 250) / 1000, 2).replace(/,?0+$/, '') || '0';
+  return `
+    <section class="card" style="--c:var(--c-water)">
+      <div class="row between">
+        <h2>Вода</h2>
+        <span class="muted">${n >= goal ? `<span class="state good">${ICON.check}норма</span>` : `${n} из ${goal} · ${liters} л`}</span>
+      </div>
+      <div class="drops">${dots}</div>
+      <p class="muted small">Кружок — бутылка 250 мл. Нажми, когда выпил; нажми ещё раз на последний, чтобы снять.</p>
+    </section>`;
+}
+
 // Полоска последних семи дней: видно, где норма выполнена, и можно открыть прошлый день.
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
@@ -385,6 +411,7 @@ function viewToday() {
         ? `${eatStat(can - eaten)}${calMeter(eaten, can, moveBonus(k))}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
+    ${waterCard(k)}
     ${activityCard(k)}
     <section class="card">
       <div class="row between">
@@ -796,6 +823,12 @@ function weekSummaryCard() {
     rows.push(['Еда в среднем за день', `${num(avg)}${n ? ` из ${num(n.target)}` : ''} ккал`]);
   }
 
+  const waterDays = keys.filter((k) => S.water[k]);
+  if (waterDays.length) {
+    const avg = sum(waterDays.map((k) => S.water[k])) / waterDays.length;
+    rows.push(['Вода в среднем за день', `${num(avg, avg % 1 ? 1 : 0)} из ${S.targets.water} бутылок`]);
+  }
+
   const acts = keys.map(actOn).filter(Boolean);
   const avgOf = (key) => {
     const vals = acts.map((a) => a[key]).filter((v) => v != null);
@@ -1115,6 +1148,7 @@ function settingsSheet() {
       ${numField('Активные калории в день', 'targets.move', S.targets.move, 0, 3000)}
       ${numField('Шаги в день', 'targets.steps', S.targets.steps, 0, 100000)}
     </div>
+    ${numField('Вода: бутылок по 250 мл в день (0 — скрыть)', 'targets.water', S.targets.water, 0, 16)}
 
     <h3>Тренировки</h3>
     <div class="grid2">
@@ -1635,6 +1669,18 @@ const A = {
     ui.viewDay = k;
     ui.setSize = {};
     render();
+  },
+  water(el) {
+    const k = ui.viewDay;
+    const v = Number(el.dataset.v);
+    const cur = S.water[k] || 0;
+    const next = v === cur ? v - 1 : v;
+    if (next > 0) S.water[k] = next;
+    else delete S.water[k];
+    persist();
+    render();
+    const goal = S.targets.water;
+    if (cur < goal && next >= goal) toast('Норма воды на сегодня выполнена');
   },
   'backup-later'() {
     S.settings.backupSnooze = addDays(dayKey(), 7);
