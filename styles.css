@@ -21,6 +21,7 @@
   --c-abs: #f47230;
   --c-food: #00b894;
   --c-weight: #6a4ce2;
+  --c-move: #ee7fac;
 
   --good: #0aac23;
   --good-text: #006c10;
@@ -52,6 +53,7 @@
     --c-abs: #e76624;
     --c-food: #00a888;
     --c-weight: #9887ef;
+    --c-move: #e24d8b;
 
     --good-text: #53c556;
     --crit-text: #eb6263;
@@ -592,6 +594,10 @@ svg.ic {
   --m: var(--crit);
 }
 
+.meter.act {
+  --m: var(--c-move);
+}
+
 .meter-cap {
   display: flex;
   justify-content: space-between;
@@ -610,6 +616,28 @@ svg.ic {
 .state.crit {
   color: var(--crit-text);
   font-weight: 600;
+}
+
+.state.good {
+  color: var(--good-text);
+  font-weight: 600;
+}
+
+/* Подпись и крупное число сразу под заголовком карточки */
+.card > .row + p {
+  margin-top: 10px;
+}
+
+/* Перебор по калориям: число красным и со значком */
+.over {
+  color: var(--crit-text);
+}
+
+.over svg.ic {
+  width: 0.62em;
+  height: 0.62em;
+  margin-right: 6px;
+  stroke-width: 2.2;
 }
 
 .state svg {

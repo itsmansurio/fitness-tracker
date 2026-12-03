@@ -23,7 +23,8 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      // cache: 'reload' — берём файлы прямо с сервера, а не из памяти браузера.
+      .then((cache) => cache.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -40,7 +41,9 @@ async function fromCache(request) {
 }
 
 async function networkFirst(request) {
-  const network = fetch(request).then(async (response) => {
+  // cache: 'no-cache' — каждый раз сверяемся с сервером, чтобы обновление
+  // приложения приходило сразу и целиком, а не кусками.
+  const network = fetch(request, { cache: 'no-cache' }).then(async (response) => {
     if (response.ok) {
       const cache = await caches.open(CACHE);
       await cache.put(request, response.clone());

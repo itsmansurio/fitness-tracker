@@ -7,7 +7,7 @@ import {
   putPhoto, getPhoto, delPhoto,
 } from './store.js';
 import {
-  EXS, EX, PACE, NEED_DAYS, ACTIVITY, GOALS,
+  EXS, EX, PACE, NEED_DAYS, GOALS,
   sum, clamp, plural, splitSets, ladder, calcCalories, rollPlan, niceScale,
 } from './calc.js';
 import { estimateMeal, MODELS } from './ai.js';
@@ -23,6 +23,7 @@ const ui = {
   weightRange: 30,
   timerMode: 'rest',
   meal: null,
+  actDate: dayKey(),
 };
 
 const charts = new Map();
@@ -121,7 +122,22 @@ function norm() {
   const w = latestWeight();
   const p = S.profile;
   if (!w || !p.sex || !p.age || !p.height) return null;
-  return calcCalories(p, w.kg);
+  return calcCalories(p, w.kg, S.targets.move);
+}
+
+// Запись активности за день (цифры из приложения «Фитнес») или null.
+const actOn = (k) => S.activity[k] || null;
+
+// Потратил больше цели — на столько же в этот день можно съесть больше.
+function moveBonus(k) {
+  const kcal = actOn(k)?.kcal;
+  return kcal != null ? Math.max(0, kcal - S.targets.move) : 0;
+}
+
+// Сколько калорий можно съесть в этот день: норма плюс надбавка за активность.
+function budget(k) {
+  const n = norm();
+  return n ? n.target + moveBonus(k) : null;
 }
 
 const mealsOn = (k) => S.meals.filter((m) => m.date === k).sort((a, b) => (a.time < b.time ? -1 : 1));
@@ -157,19 +173,62 @@ function ring(done, goal) {
     </svg>`;
 }
 
-function calMeter(eaten, target) {
+// Крупная строка: сколько ещё можно съесть или на сколько перебор.
+function eatStat(left, cls = 'stat') {
+  return left < 0
+    ? `<p class="muted">Перебор</p><p class="${cls} over">${ICON.alert}${num(-left)}<small>ккал сверх нормы</small></p>`
+    : `<p class="muted">Можно съесть ещё</p><p class="${cls}">${num(left)}<small>ккал</small></p>`;
+}
+
+// Полоска «съедено из нормы». bonus — надбавка к норме за активность сверх цели.
+function calMeter(eaten, target, bonus = 0) {
   const p = target > 0 ? eaten / target : 0;
   const state = p > 1 ? 'crit' : p >= 0.9 ? 'warn' : 'ok';
-  const left = target - eaten;
-  const label = left < 0 ? `Перебор на ${num(-left)} ккал` : `Осталось ${num(left)} ккал`;
   return `
     <div class="meter ${state}" role="img" aria-label="Съедено ${eaten} из ${target} килокалорий">
       <i style="width:${Math.min(100, p * 100).toFixed(1)}%"></i>
     </div>
-    <p class="meter-cap">
-      <span><b>${num(eaten)}</b> из ${num(target)} ккал</span>
-      <span class="state ${state === 'crit' ? 'crit' : ''}">${state === 'crit' ? ICON.alert : ''}${label}</span>
-    </p>`;
+    <p class="meter-cap"><span><b>${num(eaten)}</b> из ${num(target)} ккал съедено</span></p>
+    ${bonus > 0 ? `<p class="muted small">В норму добавлено ${num(bonus)} ккал: потрачено больше цели по активности.</p>` : ''}`;
+}
+
+// Полоска «сделано из цели» для активных калорий и шагов.
+function actMeter(done, goal, unit, label) {
+  const p = goal > 0 ? Math.min(1, done / goal) : 0;
+  const tail = done >= goal
+    ? `<span class="state good">${ICON.check}выполнено</span>`
+    : `<span class="state">осталось ${num(goal - done)}</span>`;
+  return `
+    <div class="meter act" role="img" aria-label="${label}: ${done} из ${goal}">
+      <i style="width:${(p * 100).toFixed(1)}%"></i>
+    </div>
+    <p class="meter-cap"><span><b>${num(done)}</b> из ${num(goal)} ${unit}</span>${tail}</p>`;
+}
+
+// Карточка «Активность»: сколько ещё нужно потратить и сколько пройдено шагов.
+function activityCard(k) {
+  const a = actOn(k);
+  const { move, steps } = S.targets;
+  const kcal = a?.kcal ?? 0;
+  const left = move - kcal;
+  let head = '';
+  if (move && left > 0) {
+    head = `<p class="muted">Нужно потратить ещё</p><p class="stat">${num(left)}<small>ккал</small></p>`;
+  } else if (move) {
+    head = `<p class="badge">${ICON.check}Цель по активности выполнена</p>
+      ${left < 0 ? `<p class="muted">Сверх цели ${num(-left)} ккал — на столько же выросла норма еды.</p>` : ''}`;
+  }
+  return `
+    <section class="card">
+      <div class="row between">
+        <h2>Активность</h2>
+        <button class="btn small" data-act="activity-sheet">Записать</button>
+      </div>
+      ${head}
+      ${move ? actMeter(kcal, move, 'ккал потрачено', 'Активные калории') : ''}
+      ${steps ? actMeter(a?.steps ?? 0, steps, 'шагов', 'Шаги') : ''}
+      ${a ? '' : '<p class="muted small" style="margin-top:10px">Перепиши сюда шаги и «Подвижность» из приложения «Фитнес» на iPhone.</p>'}
+    </section>`;
 }
 
 // ---------- Сегодня ----------
@@ -227,7 +286,8 @@ function viewToday() {
   const k = dayKey();
   const d = S.days[k] || { pushups: [], abs: [] };
   const st = streak();
-  const n = norm();
+  const can = budget(k);
+  const eaten = sum(mealsOn(k).map((m) => m.kcal));
   const w = latestWeight();
   return `
     <header class="top">
@@ -245,8 +305,11 @@ function viewToday() {
         <h2>Калории</h2>
         <button class="btn small" data-act="add-meal">Добавить еду</button>
       </div>
-      ${n ? calMeter(sum(mealsOn(k).map((m) => m.kcal)), n.target) : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
+      ${can != null
+        ? `${eatStat(can - eaten)}${calMeter(eaten, can, moveBonus(k))}`
+        : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
+    ${activityCard(k)}
     <section class="card">
       <div class="row between">
         <div>
@@ -325,12 +388,10 @@ function viewFood() {
   const eaten = sum(meals.map((m) => m.kcal));
   const macro = (key) => sum(meals.map((m) => m[key] || 0));
   const hasMacros = meals.some((m) => m.protein != null || m.fat != null || m.carbs != null);
-  const left = n ? n.target - eaten : 0;
+  const can = budget(k);
 
-  const summary = n
-    ? `<p class="muted">${left < 0 ? 'Сверх нормы' : 'Осталось на день'}</p>
-       <p class="hero">${num(Math.abs(left))}<small>ккал</small></p>
-       ${calMeter(eaten, n.target)}`
+  const summary = can != null
+    ? `${eatStat(can - eaten, 'hero')}${calMeter(eaten, can, moveBonus(k))}`
     : `<p class="muted">Съедено за день</p>
        <p class="hero">${num(eaten)}<small>ккал</small></p>
        <p class="muted" style="margin-top:8px">Запиши вес — и появится норма на день.</p>`;
@@ -456,13 +517,13 @@ function normCard(n) {
       <h2>Норма калорий</h2>
       <p class="stat">${num(n.target)}<small>ккал в день</small></p>
       <ul class="explain">
-        <li><span>Тело тратит в покое</span><b>${num(n.bmr)}</b></li>
-        <li><span>С учётом твоей активности</span><b>${num(n.tdee)}</b></li>
+        <li><span>Покой и обычные дела за день</span><b>${num(n.base)}</b></li>
+        <li><span>Плюс активность — цель ${num(S.targets.move)} ккал</span><b>${num(n.tdee)}</b></li>
         <li><span>Цель «${g.label.toLowerCase()}» — ${g.note}</span><b>${num(n.target)}</b></li>
         <li><span>Белки / жиры / углеводы</span><b>${n.protein} / ${n.fat} / ${n.carbs} г</b></li>
       </ul>
-      <p class="muted" style="margin-top:8px">${trend} Норма пересчитывается сама каждый раз, когда записываешь вес.${n.floored ? ' Ниже этой цифры опускаться не стоит без врача.' : ''}</p>
-      <button class="btn small" style="margin-top:12px" data-act="settings">Изменить данные о себе</button>
+      <p class="muted" style="margin-top:8px">${trend} Норма рассчитана на то, что за день ты тратишь ${num(S.targets.move)} активных ккал. Потратишь больше — в этот день можно съесть на столько же больше. Пересчитывается сама при каждой записи веса.${n.floored ? ' Ниже этой цифры опускаться не стоит без врача.' : ''}</p>
+      <button class="btn small" style="margin-top:12px" data-act="settings">Изменить данные и цели</button>
     </section>`;
 }
 
@@ -704,9 +765,7 @@ function seg(name, options, value, auto = false) {
 
 const goalOptions = () => Object.entries(GOALS).map(([id, g]) => [id, g.label]);
 
-function activitySelect(value, attrs = '') {
-  return `<select name="activity" ${attrs}>${ACTIVITY.map(([v, label]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
-}
+const FITNESS_HINT = 'Свои обычные цифры смотри в приложении «Фитнес» на iPhone: «Подвижность» — это активные калории.';
 
 function viewOnboarding() {
   return `
@@ -724,8 +783,15 @@ function viewOnboarding() {
             <label class="field"><span>Рост</span><input name="height" inputmode="numeric" autocomplete="off" placeholder="см"></label>
             <label class="field"><span>Вес</span><input name="kg" inputmode="decimal" autocomplete="off" placeholder="кг"></label>
           </div>
-          <label class="field"><span>Активность в обычную неделю</span>${activitySelect(S.profile.activity)}</label>
           <div class="field"><span>Что хочешь с весом</span>${seg('goal', goalOptions(), S.profile.goal)}</div>
+        </section>
+        <section class="card">
+          <h2>Активность за день</h2>
+          <p class="muted">Цели на каждый день. ${FITNESS_HINT} Не знаешь — оставь как есть.</p>
+          <div class="grid2">
+            <label class="field"><span>Активные калории</span><input name="move" inputmode="numeric" autocomplete="off" value="${S.targets.move}"></label>
+            <label class="field"><span>Шаги</span><input name="steps" inputmode="numeric" autocomplete="off" value="${S.targets.steps}"></label>
+          </div>
         </section>
         <section class="card">
           <h2>Сколько получается сейчас</h2>
@@ -793,6 +859,47 @@ function weightSheet() {
     </form>`;
 }
 
+// Окно записи шагов и активных калорий за сегодня или вчера.
+function activitySheet() {
+  const today = dayKey();
+  const yesterday = addDays(today, -1);
+  const k = ui.actDate;
+  const a = actOn(k) || {};
+  const week = Array.from({ length: 7 }, (_, i) => addDays(today, -i));
+  const avg = (key) => {
+    const vals = week.map((d) => actOn(d)?.[key]).filter((v) => v != null);
+    return vals.length ? Math.round(sum(vals) / vals.length) : null;
+  };
+  const avgSteps = avg('steps');
+  const avgKcal = avg('kcal');
+  const row = (d) => {
+    const r = actOn(d);
+    const bits = [];
+    if (r?.steps != null) bits.push(`${num(r.steps)} шагов`);
+    if (r?.kcal != null) bits.push(`${num(r.kcal)} ккал`);
+    return `<li><span>${d === today ? 'Сегодня' : esc(fmtDay(d))}</span>${bits.length ? `<b>${bits.join(' · ')}</b>` : '<span style="flex:none">нет записи</span>'}</li>`;
+  };
+  return `
+    ${sheetHead('Записать активность')}
+    <div class="seg">
+      <button type="button" class="${k === today ? 'on' : ''}" data-act="act-day" data-v="${today}">Сегодня</button>
+      <button type="button" class="${k === yesterday ? 'on' : ''}" data-act="act-day" data-v="${yesterday}">Вчера</button>
+    </div>
+    <form data-form="activity" novalidate>
+      <div class="grid2">
+        <label class="field"><span>Шаги за день</span><input name="steps" inputmode="numeric" autocomplete="off" placeholder="Например: 6500" value="${a.steps ?? ''}"></label>
+        <label class="field"><span>Активные калории</span><input name="kcal" inputmode="numeric" autocomplete="off" placeholder="Например: 265" value="${a.kcal ?? ''}"></label>
+      </div>
+      <p class="muted small" style="margin-top:8px">Цифры бери в приложении «Фитнес» на iPhone: «Шаги» и «Подвижность» (это и есть активные калории). Вводи итог за весь день — новая запись заменит прежнюю.</p>
+      <button class="btn primary block">Сохранить</button>
+    </form>
+    <h3>Последние 7 дней</h3>
+    ${avgSteps != null || avgKcal != null
+      ? `<p class="muted">В среднем за день: ${[avgSteps != null ? `${num(avgSteps)} шагов` : '', avgKcal != null ? `${num(avgKcal)} ккал` : ''].filter(Boolean).join(' · ')}.</p>`
+      : ''}
+    <ul class="explain">${week.map(row).join('')}</ul>`;
+}
+
 function settingsSheet() {
   const p = S.profile;
   const s = S.settings;
@@ -810,8 +917,14 @@ function settingsSheet() {
       ${numField('Возраст, лет', 'profile.age', p.age, 10, 100)}
       ${numField('Рост, см', 'profile.height', p.height, 120, 230)}
     </div>
-    <label class="field"><span>Активность в обычную неделю</span>${activitySelect(p.activity, 'data-set="profile.activity" data-type="float" data-min="1" data-max="2"')}</label>
     <div class="field"><span>Что хочешь с весом</span>${seg('profile.goal', goalOptions(), p.goal, true)}</div>
+
+    <h3>Активность</h3>
+    <p class="muted">Цели на каждый день. ${FITNESS_HINT} От цели по калориям зависит и норма еды: чем больше тратишь, тем больше можно съесть.</p>
+    <div class="grid2">
+      ${numField('Активные калории в день', 'targets.move', S.targets.move, 0, 3000)}
+      ${numField('Шаги в день', 'targets.steps', S.targets.steps, 0, 100000)}
+    </div>
 
     <h3>Тренировки</h3>
     <div class="grid2">
@@ -1439,6 +1552,16 @@ const A = {
     render();
   },
 
+  // --- активность ---
+  'activity-sheet'() {
+    ui.actDate = dayKey();
+    openSheet(activitySheet());
+  },
+  'act-day'(el) {
+    ui.actDate = el.dataset.v;
+    openSheet(activitySheet());
+  },
+
   // --- вес ---
   'weight-sheet'() {
     openSheet(weightSheet());
@@ -1583,8 +1706,14 @@ const FORMS = {
     if (!(pushups >= 1 && pushups <= 500) || !(abs >= 1 && abs <= 500)) {
       return toast('Укажи, сколько получается сейчас — хотя бы 1');
     }
+    const move = intOrNull(fd.get('move'));
+    const steps = intOrNull(fd.get('steps'));
+    if (move == null || move > 3000) return toast('Активные калории — число от 0 до 3000');
+    if (steps == null || steps > 100000) return toast('Шаги — число от 0 до 100 000');
     const today = dayKey();
-    S.profile = { sex, age, height, activity: parseNum(fd.get('activity')) || 1.375, goal: fd.get('goal') || 'keep' };
+    S.profile = { ...S.profile, sex, age, height, goal: fd.get('goal') || 'keep' };
+    S.targets.move = move;
+    S.targets.steps = steps;
     S.plan.pushups = { level: Math.min(pushups, S.targets.pushups), weekStart: today };
     S.plan.abs = { level: Math.min(abs, S.targets.abs), weekStart: today };
     S.onboarded = true;
@@ -1603,6 +1732,26 @@ const FORMS = {
     render();
     const n = norm();
     toast(n ? `Вес записан. Норма: ${num(n.target)} ккал в день` : 'Вес записан');
+  },
+
+  activity(fd) {
+    const rawSteps = String(fd.get('steps') ?? '').trim();
+    const rawKcal = String(fd.get('kcal') ?? '').trim();
+    const steps = rawSteps ? intOrNull(rawSteps) : null;
+    const kcal = rawKcal ? intOrNull(rawKcal) : null;
+    if (!rawSteps && !rawKcal) return toast('Введи шаги или активные калории');
+    if (rawSteps && (steps == null || steps > 200000)) return toast('Шаги — числом, например 6500');
+    if (rawKcal && (kcal == null || kcal > 10000)) return toast('Калории — числом, например 265');
+    const k = ui.actDate;
+    S.activity[k] = { steps, kcal };
+    persist();
+    closeSheet();
+    render();
+    const left = S.targets.move - (kcal ?? 0);
+    if (kcal == null || !S.targets.move) toast('Активность записана');
+    else if (left > 0) toast(`Записано. Нужно потратить ещё ${num(left)} ккал`);
+    else if (left < 0) toast(`Цель выполнена. К норме еды добавлено ${num(-left)} ккал`);
+    else toast('Записано. Цель по активности выполнена');
   },
 
   async meal(fd) {

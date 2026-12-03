@@ -35,7 +35,8 @@ export function defaults() {
     v: 1,
     onboarded: false,
     profile: { sex: '', age: null, height: null, activity: 1.375, goal: 'lose' },
-    targets: { pushups: 30, abs: 60 },
+    // move — сколько активных калорий в день нужно тратить, steps — цель по шагам.
+    targets: { pushups: 30, abs: 60, move: 300, steps: 7000 },
     plan: {
       pace: 'normal',
       pushups: { level: 10, weekStart: null },
@@ -43,6 +44,7 @@ export function defaults() {
       log: [],
     },
     days: {}, // "2026-12-03": { pushups: [5, 5], abs: [10], goal: { pushups: 10, abs: 20 } }
+    activity: {}, // "2026-12-03": { steps: 6500, kcal: 265 } — цифры из приложения «Фитнес»
     weights: [], // { date, kg } по возрастанию даты
     meals: [], // { id, date, time, name, kcal, protein, fat, carbs, photoId }
     settings: {
@@ -63,7 +65,8 @@ function merge(base, saved) {
     const s = saved[k];
     const bothObjects =
       b && s && typeof b === 'object' && typeof s === 'object' && !Array.isArray(b) && !Array.isArray(s);
-    if (bothObjects && k !== 'days') base[k] = merge(b, s);
+    // days и activity — это списки записей по датам, их берём как есть.
+    if (bothObjects && k !== 'days' && k !== 'activity') base[k] = merge(b, s);
     else if (s !== undefined) base[k] = s;
   }
   return base;

@@ -20,12 +20,9 @@ export const PACE = {
 // Сколько дней из семи надо выполнить норму, чтобы неделя засчиталась.
 export const NEED_DAYS = 5;
 
-export const ACTIVITY = [
-  [1.2, 'Сидячая: почти без движения'],
-  [1.375, 'Лёгкая: прогулки, 1–3 тренировки в неделю'],
-  [1.55, 'Средняя: 3–5 тренировок в неделю'],
-  [1.725, 'Высокая: тренировки почти каждый день'],
-];
+// Расход «в покое и на обычные дела» — базовый обмен с надбавкой 20%:
+// переваривание еды и бытовые мелочи без прогулок и тренировок.
+export const REST_FACTOR = 1.2;
 
 export const GOALS = {
   lose: { label: 'Похудеть', k: 0.85, note: 'минус 15%' },
@@ -48,12 +45,15 @@ export function plural(n, forms) {
 }
 
 // ---------- калории ----------
-// Формула Миффлина — Сан-Жеора: сколько тело тратит в покое (базовый обмен),
-// затем умножаем на активность и поправляем под цель по весу.
-export function calcCalories(profile, kg) {
-  const { sex, age, height, activity, goal } = profile;
+// Формула Миффлина — Сан-Жеора: сколько тело тратит в покое (базовый обмен).
+// К нему прибавляем обычные дела и активные калории, которые человек
+// собирается тратить за день (move — цель из приложения «Фитнес»),
+// и поправляем под цель по весу.
+export function calcCalories(profile, kg, move = 0) {
+  const { sex, age, height, goal } = profile;
   const bmr = 10 * kg + 6.25 * height - 5 * age + (sex === 'f' ? -161 : 5);
-  const tdee = bmr * activity;
+  const base = bmr * REST_FACTOR;
+  const tdee = base + Math.max(0, Number(move) || 0);
   const g = GOALS[goal] || GOALS.keep;
 
   // Ниже этого порога опускаться не стоит без врача.
@@ -69,7 +69,12 @@ export function calcCalories(profile, kg) {
   // 1 кг жира — примерно 7700 ккал.
   const weeklyKg = ((target - tdee) * 7) / 7700;
 
-  return { bmr: Math.round(bmr), tdee: Math.round(tdee), target, protein, fat, carbs, weeklyKg, floored };
+  return {
+    bmr: Math.round(bmr),
+    base: Math.round(base),
+    tdee: Math.round(tdee),
+    target, protein, fat, carbs, weeklyKg, floored,
+  };
 }
 
 // ---------- план ----------
