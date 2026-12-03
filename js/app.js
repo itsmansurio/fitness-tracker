@@ -38,6 +38,7 @@ const ui = {
   timerMode: 'rest',
   meal: null,
   actDate: dayKey(),
+  calMonth: dayKey().slice(0, 7), // какой месяц открыт в календаре, "2026-12"
 };
 
 const charts = new Map();
@@ -202,10 +203,99 @@ function ring(done, goal) {
 }
 
 // Крупная строка: сколько ещё можно съесть или на сколько перебор.
-function eatStat(left, cls = 'stat') {
-  return left < 0
-    ? `<p class="muted">Перебор</p><p class="${cls} over">${ICON.alert}${num(-left)}<small>ккал сверх нормы</small></p>`
-    : `<p class="muted">Можно съесть ещё</p><p class="${cls}">${num(left)}<small>ккал</small></p>`;
+// Съесть меньше нормы — это хорошо, поэтому «в пределах нормы» считается выполненным.
+// Сегодня показываем запас до верхней границы, за прошлые дни — итог.
+function eatStat(can, eaten, cls = 'stat', k = dayKey()) {
+  const left = can - eaten;
+  if (left < 0) {
+    return `<p class="muted">Перебор</p><p class="${cls} over">${ICON.alert}${num(-left)}<small>ккал сверх нормы</small></p>`;
+  }
+  if (k < dayKey()) {
+    if (!eaten) return '<p class="muted">Еда за этот день не записана</p>';
+    return `<p class="badge">${ICON.check}Норма соблюдена</p>
+      <p class="${cls}">${num(eaten)}<small>ккал — на ${num(left)} меньше нормы</small></p>`;
+  }
+  return `<p class="muted"><span class="state good">${ICON.check}в норме</span> · доедать не нужно, можно ещё до</p>
+    <p class="${cls}">${num(left)}<small>ккал</small></p>`;
+}
+
+// Итог дня для календаря: 'ok' — съедено не больше нормы, 'over' — перебор, null — еда не записана.
+function foodStatus(k) {
+  const eaten = sum(mealsOn(k).map((m) => m.kcal));
+  const can = budget(k);
+  if (!eaten || can == null) return null;
+  return eaten <= can ? 'ok' : 'over';
+}
+
+// Какая доля нормы упражнений сделана в день k (0…1) — для колец календаря.
+function exProgress(k) {
+  const d = S.days[k];
+  if (!d) return 0;
+  const parts = EXS.map((ex) => {
+    const g = d.goal?.[ex] ?? levelOn(S, ex, k);
+    return g > 0 ? Math.min(1, sum(d[ex]) / g) : 0;
+  });
+  return sum(parts) / parts.length;
+}
+
+// Окно-календарь: месяц, у каждого дня кольцо тренировок и точка калорий.
+function calendarSheet() {
+  const [y, m] = ui.calMonth.split('-').map(Number);
+  const today = dayKey();
+  const first = new Date(y, m - 1, 1, 12);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const offset = (first.getDay() + 6) % 7; // понедельник — первый день недели
+  const r = 15;
+  const c = 2 * Math.PI * r;
+  let full = 0;
+  let foodOk = 0;
+  let past = 0;
+  const cells = [];
+  for (let i = 0; i < offset; i++) cells.push('<span></span>');
+  for (let d = 1; d <= daysInMonth; d++) {
+    const k = `${y}-${pad(m)}-${pad(d)}`;
+    const future = k > today;
+    const p = future ? 0 : exProgress(k);
+    const food = future ? null : foodStatus(k);
+    if (!future) {
+      past++;
+      if (p >= 1) full++;
+      if (food === 'ok') foodOk++;
+    }
+    const note = future ? '' : `, тренировки ${Math.round(p * 100)}%${food === 'ok' ? ', калории в норме' : food === 'over' ? ', перебор калорий' : ''}`;
+    cells.push(`
+      <button class="cal-day ${k === today ? 'today' : ''} ${p >= 1 ? 'full' : ''}" data-act="cal-day" data-v="${k}" ${future ? 'disabled' : ''}
+              aria-label="${esc(fmtDay(k))}${note}">
+        <span>${d}</span>
+        <svg viewBox="0 0 36 36" aria-hidden="true">
+          <circle class="trk" cx="18" cy="18" r="${r}"/>
+          ${p > 0 ? `<circle class="val" cx="18" cy="18" r="${r}" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 18 18)"/>` : ''}
+        </svg>
+        <i class="${food || ''}"></i>
+      </button>`);
+  }
+  const title = first.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '');
+  const isCurrent = `${y}-${pad(m)}` === today.slice(0, 7);
+  return `
+    ${sheetHead('Календарь')}
+    <div class="datenav">
+      <button class="icon-btn" data-act="cal-month" data-d="-1" aria-label="Предыдущий месяц">${ICON.left}</button>
+      <span>${esc(cap(title))}</span>
+      <button class="icon-btn" data-act="cal-month" data-d="1" aria-label="Следующий месяц" ${isCurrent ? 'disabled' : ''}>${ICON.right}</button>
+    </div>
+    <div class="cal-grid cal-head">${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map((w) => `<span>${w}</span>`).join('')}</div>
+    <div class="cal-grid">${cells.join('')}</div>
+    <div class="legend">
+      <span><i class="key-ring"></i>кольцо — отжимания и пресс</span>
+      <span><i class="key-ok"></i>калории в норме</span>
+      <span><i class="key-over"></i>перебор</span>
+    </div>
+    ${past ? `
+      <ul class="explain">
+        <li><span>Полная норма тренировок</span><b>${full} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>
+        <li><span>Калории в норме</span><b>${foodOk} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>
+      </ul>` : ''}
+    <p class="muted small" style="margin-top:10px">Нажми на день, чтобы открыть его и посмотреть или дописать записи.</p>`;
 }
 
 // Полоска «съедено из нормы». bonus — надбавка к норме за активность сверх цели.
@@ -393,7 +483,10 @@ function viewToday() {
         <p class="eyebrow">${esc(isToday ? cap(fmtLong(k)) : cap(fmtDay(k)))}</p>
         <h1>${title}</h1>
       </div>
-      <button class="icon-btn" data-act="settings" aria-label="Настройки">${ICON.sliders}</button>
+      <div class="row gap">
+        <button class="icon-btn" data-act="calendar" aria-label="Календарь">${ICON.plan}</button>
+        <button class="icon-btn" data-act="settings" aria-label="Настройки">${ICON.sliders}</button>
+      </div>
     </header>
     ${weekStrip(k)}
     ${isToday
@@ -408,7 +501,7 @@ function viewToday() {
         <button class="btn small" data-act="add-meal">Добавить еду</button>
       </div>
       ${can != null
-        ? `${eatStat(can - eaten)}${calMeter(eaten, can, moveBonus(k))}`
+        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
     ${waterCard(k)}
@@ -495,7 +588,7 @@ function viewFood() {
   const can = budget(k);
 
   const summary = can != null
-    ? `${eatStat(can - eaten, 'hero')}${calMeter(eaten, can, moveBonus(k))}`
+    ? `${eatStat(can, eaten, 'hero', k)}${calMeter(eaten, can, moveBonus(k))}`
     : `<p class="muted">Съедено за день</p>
        <p class="hero">${num(eaten)}<small>ккал</small></p>
        <p class="muted" style="margin-top:8px">Запиши вес — и появится норма на день.</p>`;
@@ -1659,6 +1752,29 @@ const A = {
     // случайно не записать что-то в прошлый.
     if (ui.tab === 'food') ui.foodDate = dayKey();
     if (ui.tab === 'today') ui.viewDay = dayKey();
+    ui.setSize = {};
+    render();
+    scrollTo(0, 0);
+  },
+  calendar() {
+    ui.calMonth = ui.viewDay.slice(0, 7);
+    openSheet(calendarSheet());
+  },
+  'cal-month'(el) {
+    const [y, m] = ui.calMonth.split('-').map(Number);
+    const d = new Date(y, m - 1 + Number(el.dataset.d), 1, 12);
+    const next = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    if (next > dayKey().slice(0, 7)) return;
+    ui.calMonth = next;
+    const sheet = $('.sheet');
+    sheet.innerHTML = calendarSheet();
+  },
+  'cal-day'(el) {
+    const k = el.dataset.v;
+    if (k > dayKey()) return;
+    closeSheet();
+    ui.tab = 'today';
+    ui.viewDay = k;
     ui.setSize = {};
     render();
     scrollTo(0, 0);

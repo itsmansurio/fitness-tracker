@@ -1566,3 +1566,108 @@ body.locked #toast {
 .drop:active {
   transform: scale(0.9);
 }
+
+/* ---------- календарь: кольцо тренировок и точка калорий у каждого дня ---------- */
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.cal-head span {
+  padding: 4px 0;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.cal-day {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  padding: 4px 0 6px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--ink);
+  --c: var(--good);
+}
+
+.cal-day:disabled {
+  opacity: 0.35;
+}
+
+.cal-day > span {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.cal-day.today > span {
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.cal-day svg {
+  width: 34px;
+  height: 34px;
+}
+
+.cal-day circle {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 5;
+}
+
+.cal-day .trk {
+  opacity: 0.18;
+}
+
+.cal-day .val {
+  stroke-linecap: round;
+}
+
+.cal-day > i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.cal-day > i.ok {
+  background: var(--c-food);
+}
+
+.cal-day > i.over {
+  background: var(--crit);
+}
+
+.legend .key-ring {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: none;
+  box-shadow: inset 0 0 0 3px var(--good);
+}
+
+.legend .key-ok,
+.legend .key-over {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend .key-ok {
+  background: var(--c-food);
+}
+
+.legend .key-over {
+  background: var(--crit);
+}
+
+.top .row.gap {
+  flex: none;
+}
