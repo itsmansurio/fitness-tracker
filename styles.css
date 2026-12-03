@@ -1281,10 +1281,11 @@ details.tbl summary {
   animation: rise 0.22s ease-out;
 }
 
+/* Окно только выезжает снизу, без прозрачности: даже если анимация
+   не успеет проиграться, оно всё равно будет видно целиком. */
 @keyframes rise {
   from {
-    transform: translateY(24px);
-    opacity: 0;
+    transform: translateY(32px);
   }
 }
 
@@ -1370,4 +1371,164 @@ details.tbl summary {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* ---------- полоска недели на главном экране ---------- */
+.strip {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin: -2px 0 12px;
+}
+
+.strip-day {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 8px 0 6px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: none;
+  color: var(--ink-2);
+}
+
+.strip-day span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.strip-day b {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+/* отметка под числом: галочка — вся норма, точка — сделана часть */
+.strip-day i {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+}
+
+.strip-day.done i {
+  background: var(--good);
+  color: #fff;
+}
+
+.strip-day.done svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3.2;
+}
+
+.strip-day.part i::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--axis);
+}
+
+.strip-day.on {
+  border-color: var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+.past-note {
+  margin: -2px 0 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  font-size: 14px;
+}
+
+.past-note .link {
+  padding-top: 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---------- расчёт калорий одной строкой: норма − съедено + активность ---------- */
+.eq {
+  display: flex;
+  gap: 18px;
+  margin-top: 10px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq span {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.eq b {
+  white-space: nowrap;
+}
+
+/* ---------- недавняя еда: лента, которую листают пальцем ---------- */
+.recent {
+  display: flex;
+  gap: 6px;
+  margin: 0 -16px;
+  padding: 0 16px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.recent::-webkit-scrollbar {
+  display: none;
+}
+
+.recent .chip-btn {
+  flex: none;
+  max-width: 230px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.recent .chip-btn span {
+  font-weight: 600;
+}
+
+/* ---------- график веса: записи точками, тренд линией ---------- */
+.chart .dot.raw {
+  fill: var(--ink-2);
+}
+
+.legend .key-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink-2);
+}
+
+.legend .key-line {
+  width: 18px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--c);
+}
+
+/* Крестик удаления в списках — область нажатия побольше */
+.explain .x {
+  width: 40px;
+  height: 40px;
+  margin: -10px -12px -10px -4px;
+}
+
+/* Пока открыто окно, сообщения показываем сверху — чтобы не закрывали поля ввода */
+body.locked #toast {
+  top: calc(var(--safe-top) + 12px);
+  bottom: auto;
 }

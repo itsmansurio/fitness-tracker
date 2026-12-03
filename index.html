@@ -38,5 +38,22 @@
 
   <noscript>Для работы приложения нужен включённый JavaScript.</noscript>
   <script type="module" src="js/app.js"></script>
+
+  <!-- Страховка. Если приложение не запустилось за несколько секунд (например, обновление
+       скачалось не целиком), вместо пустого экрана показываем понятное сообщение. -->
+  <script>
+    setTimeout(function () {
+      var view = document.getElementById('view');
+      if (!view || view.firstChild) return;
+      view.innerHTML =
+        '<div class="card" style="margin-top:40px">' +
+        '<h2>Приложение обновляется</h2>' +
+        '<p class="muted" style="margin-top:8px">Не получилось запуститься с первого раза. ' +
+        'Нажми кнопку ниже или закрой приложение и открой снова через минуту. ' +
+        'Записи никуда не делись.</p>' +
+        '<button class="btn primary block" onclick="location.reload()">Открыть заново</button>' +
+        '</div>';
+    }, 5000);
+  </script>
 </body>
 </html>

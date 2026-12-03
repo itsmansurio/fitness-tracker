@@ -24,6 +24,10 @@ export const NEED_DAYS = 5;
 // переваривание еды и бытовые мелочи без прогулок и тренировок.
 export const REST_FACTOR = 1.2;
 
+// Оставлено для совместимости: самая первая версия приложения искала этот список.
+// Пока телефон докачивает обновление, старый и новый файлы могут встретиться.
+export const ACTIVITY = [];
+
 export const GOALS = {
   lose: { label: 'Похудеть', k: 0.85, note: 'минус 15%' },
   keep: { label: 'Держать', k: 1, note: 'без изменений' },
@@ -122,6 +126,100 @@ export function rollPlan(state, today) {
   }
   if (plan.log.length > 200) plan.log = plan.log.slice(-200);
   return changed;
+}
+
+// Какая норма дня действовала в день k. Нужна, когда запись делают задним числом.
+export function levelOn(state, ex, k) {
+  const e = state.plan[ex];
+  if (!e.weekStart || k >= e.weekStart) return e.level;
+  const hit = [...state.plan.log]
+    .reverse()
+    .find((l) => l.ex === ex && l.weekStart <= k && k < addDays(l.weekStart, 7));
+  return hit ? hit.level : e.level;
+}
+
+// После правки прошлого дня пересчитываем только что закрытую неделю:
+// если она теперь засчитана (или перестала быть засчитанной) — меняем норму.
+// Возвращает 'raised' (норма выросла), 'lowered' (вернулась назад) или null.
+export function reevalWeek(state, ex, k) {
+  const plan = state.plan;
+  const e = plan[ex];
+  if (!e.weekStart || k >= e.weekStart) return null;
+  const prevStart = addDays(e.weekStart, -7);
+  if (k < prevStart) return null;
+  const entry = [...plan.log].reverse().find((l) => l.ex === ex && l.weekStart === prevStart);
+  if (!entry) return null;
+
+  let met = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = state.days[addDays(prevStart, i)];
+    if (d && sum(d[ex]) >= (d.goal?.[ex] ?? entry.level)) met++;
+  }
+  const passed = met >= NEED_DAYS;
+  const raised = Math.min(state.targets[ex], entry.level + PACE[plan.pace][ex]);
+
+  // Норму трогаем, только если её с тех пор не меняли вручную.
+  let result = null;
+  if (raised !== entry.level) {
+    if (passed && !entry.passed && e.level === entry.level) {
+      e.level = raised;
+      result = 'raised';
+    } else if (!passed && entry.passed && e.level === raised) {
+      e.level = entry.level;
+      result = 'lowered';
+    }
+  }
+  entry.met = met;
+  entry.passed = passed;
+  return result;
+}
+
+// ---------- вес ----------
+// Сглаженный вес («тренд»): убирает суточные скачки от воды и еды.
+// Для каждой записи проводим прямую через соседние записи в пределах span дней
+// (ближние весят больше, дальние меньше) и берём точку на этой прямой.
+// Такой тренд не отстаёт, когда вес стабильно идёт вниз или вверх.
+export function weightTrend(weights, span = 10) {
+  if (!weights.length) return [];
+  const xs = weights.map((w) => diffDays(weights[0].date, w.date));
+  return weights.map((w, i) => {
+    let n = 0;
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    weights.forEach((p, j) => {
+      const d = Math.abs(xs[j] - xs[i]) / span;
+      if (d >= 1) return;
+      const k = (1 - d ** 3) ** 3;
+      n++;
+      sw += k;
+      sx += k * xs[j];
+      sy += k * p.kg;
+      sxx += k * xs[j] * xs[j];
+      sxy += k * xs[j] * p.kg;
+    });
+    const det = sw * sxx - sx * sx;
+    // Соседей мало — прямую не построить, берём просто среднее.
+    if (n < 3 || Math.abs(det) < 1e-9) return { date: w.date, kg: sy / sw };
+    const slope = (sw * sxy - sx * sy) / det;
+    return { date: w.date, kg: (sy - slope * sx) / sw + slope * xs[i] };
+  });
+}
+
+// Темп изменения веса в кг за неделю: прямая, проведённая через записи
+// за последние days дней. null — если записей мало или они слишком близко.
+export function weightPace(weights, today, days = 21) {
+  const from = addDays(today, -days);
+  const win = weights.filter((w) => w.date >= from && w.date <= today);
+  if (win.length < 3 || diffDays(win[0].date, win.at(-1).date) < 6) return null;
+  const xs = win.map((w) => diffDays(win[0].date, w.date));
+  const mx = sum(xs) / xs.length;
+  const my = sum(win.map((w) => w.kg)) / win.length;
+  let top = 0;
+  let bottom = 0;
+  win.forEach((w, i) => {
+    top += (xs[i] - mx) * (w.kg - my);
+    bottom += (xs[i] - mx) ** 2;
+  });
+  return bottom ? (top / bottom) * 7 : null;
 }
 
 // ---------- шкала для графиков ----------

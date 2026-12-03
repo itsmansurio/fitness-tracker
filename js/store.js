@@ -34,7 +34,8 @@ export function defaults() {
   return {
     v: 1,
     onboarded: false,
-    profile: { sex: '', age: null, height: null, activity: 1.375, goal: 'lose' },
+    // goalKg — желаемый вес (необязательно). activity осталось от первой версии и не используется.
+    profile: { sex: '', age: null, height: null, activity: 1.375, goal: 'lose', goalKg: null },
     // move — сколько активных калорий в день нужно тратить, steps — цель по шагам.
     targets: { pushups: 30, abs: 60, move: 300, steps: 7000 },
     plan: {
@@ -53,6 +54,8 @@ export function defaults() {
       apiKey: '',
       model: 'claude-opus-5-5',
       hideInstallTip: false,
+      lastExport: null, // день, когда последний раз сохраняли копию данных
+      backupSnooze: null, // до какого дня не напоминать про копию
     },
   };
 }

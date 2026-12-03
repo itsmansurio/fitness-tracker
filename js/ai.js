@@ -19,12 +19,13 @@ export const MODELS = [
 const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5']);
 
 const SYSTEM = [
-  'Ты помогаешь вести дневник питания. По фотографии еды определи блюдо, оцени вес порции',
-  'и посчитай калории, белки, жиры и углеводы для всей порции на фото.',
-  'Ориентируйся на видимые размеры посуды и приборов. Если блюд несколько — посчитай всё',
-  'вместе и перечисли их в названии. Если точно определить нельзя — дай самую вероятную',
-  'оценку и коротко скажи в comment, от чего она сильнее всего зависит (масло, соус, размер порции).',
-  'Если на фото нет еды или напитков — верни is_food=false, нули в числах и объясни в comment.',
+  'Ты помогаешь вести дневник питания. По фотографии еды или по её описанию словами определи',
+  'блюдо, оцени вес порции и посчитай калории, белки, жиры и углеводы для всей порции.',
+  'На фото ориентируйся на видимые размеры посуды и приборов. В описании, если количество',
+  'не указано, считай одну обычную порцию. Если блюд несколько — посчитай всё вместе и',
+  'перечисли их в названии. Если точно определить нельзя — дай самую вероятную оценку и',
+  'коротко скажи в comment, от чего она сильнее всего зависит (масло, соус, размер порции).',
+  'Если это не еда и не напиток — верни is_food=false, нули в числах и объясни в comment.',
   'Название и комментарий пиши по-русски: название до 6 слов, комментарий — одно короткое предложение.',
 ].join(' ');
 
@@ -101,10 +102,23 @@ async function explain(res) {
 
 const int = (v) => Math.max(0, Math.round(Number(v) || 0));
 
+// Оценивает еду по фото (imageDataUrl, при желании с уточнением hint)
+// или только по описанию словами (description).
 // Возвращает { isFood, name, grams, kcal, protein, fat, carbs, comment }.
-export async function estimateMeal({ apiKey, model, imageDataUrl, hint }) {
-  const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(imageDataUrl || '');
-  if (!m) throw new Error('Не удалось прочитать фото.');
+export async function estimateMeal({ apiKey, model, imageDataUrl, hint, description }) {
+  let content;
+  if (imageDataUrl) {
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(imageDataUrl);
+    if (!m) throw new Error('Не удалось прочитать фото.');
+    content = [
+      { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
+      { type: 'text', text: `Оцени еду на фото.${hint ? ` Уточнение от пользователя: «${hint}».` : ''}` },
+    ];
+  } else if (description) {
+    content = [{ type: 'text', text: `Оцени еду по описанию: «${description}».` }];
+  } else {
+    throw new Error('Нужно фото или описание еды.');
+  }
 
   const body = {
     model,
@@ -114,18 +128,7 @@ export async function estimateMeal({ apiKey, model, imageDataUrl, hint }) {
       effort: 'medium',
       format: { type: 'json_schema', schema: SCHEMA },
     },
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
-          {
-            type: 'text',
-            text: `Оцени еду на фото.${hint ? ` Уточнение от пользователя: «${hint}».` : ''}`,
-          },
-        ],
-      },
-    ],
+    messages: [{ role: 'user', content }],
   };
 
   const withFallback = FALLBACK_MODELS.has(model);
