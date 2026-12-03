@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Фитнес-трекер</title>
+  <meta name="description" content="Отжимания, пресс, таймер, вес и калории — личный фитнес-трекер.">
+
+  <!-- Цвет верхней полоски телефона под светлую и тёмную тему -->
+  <meta name="theme-color" content="#f4f4f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+
+  <!-- Настройки для установки на экран «Домой» в iPhone -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Фитнес">
+  <meta name="format-detection" content="telephone=no">
+
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="view"></main>
+  <div id="restbar" hidden></div>
+  <nav id="tabbar" aria-label="Разделы" hidden></nav>
+
+  <div id="sheet-root"></div>
+  <div id="confirm-root"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Невидимые поля выбора файла: фото еды и файл резервной копии.
+       Спрятаны стилем, а не убраны совсем: так выбор фото надёжнее срабатывает на iPhone. -->
+  <input type="file" id="photo-input" class="offscreen" accept="image/*" tabindex="-1" aria-hidden="true">
+  <input type="file" id="import-input" class="offscreen" accept="application/json,.json" tabindex="-1" aria-hidden="true">
+
+  <noscript>Для работы приложения нужен включённый JavaScript.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

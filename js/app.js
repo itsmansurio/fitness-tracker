@@ -1,0 +1,1698 @@
+// Экраны приложения и реакция на нажатия.
+// Устроено просто: есть объект S со всеми данными. Нажал кнопку — меняем S,
+// сохраняем и заново рисуем текущий экран (функция render).
+
+import {
+  load, save, hydrate, dayKey, addDays, diffDays, keyToDate, pad, uid,
+  putPhoto, getPhoto, delPhoto,
+} from './store.js';
+import {
+  EXS, EX, PACE, NEED_DAYS, ACTIVITY, GOALS,
+  sum, clamp, plural, splitSets, ladder, calcCalories, rollPlan, niceScale,
+} from './calc.js';
+import { estimateMeal, MODELS } from './ai.js';
+
+let S = load();
+
+// То, что относится к экрану, а не к данным: открытая вкладка, выбранный день и т.п.
+const ui = {
+  tab: 'today',
+  day: dayKey(),
+  setSize: {},
+  foodDate: dayKey(),
+  weightRange: 30,
+  timerMode: 'rest',
+  meal: null,
+};
+
+const charts = new Map();
+const photoCache = new Map();
+
+// ---------- мелкие помощники ----------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const num = (n, d = 0) =>
+  Number(n).toLocaleString('ru-RU', { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: true });
+const kgFmt = (n) => num(n, 1);
+
+// Понимает и «82,4», и «82.4».
+const parseNum = (v) => {
+  const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, ''));
+  return Number.isFinite(n) ? n : null;
+};
+const intOrNull = (v) => {
+  const n = parseNum(v);
+  return n == null || n < 0 ? null : Math.round(n);
+};
+
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const fmtLong = (k) => keyToDate(k).toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtDay = (k) => keyToDate(k).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const fmtShort = (k) => keyToDate(k).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+const mmss = (ms) => {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${pad(s % 60)}`;
+};
+const days = (n) => `${n} ${plural(n, ['день', 'дня', 'дней'])}`;
+
+function persist() {
+  if (!save(S)) toast('Не удалось сохранить: память устройства заполнена');
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// ---------- иконки ----------
+const icon = (d) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  today: icon('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.8"/>'),
+  timer: icon('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>'),
+  food: icon('<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21v-7M17 14c-1.7 0-3-2-3-5.5S15.5 3 17 3z"/>'),
+  weight: icon('<path d="M4 19.5h16M5 15l4-5 4 3 6-8"/>'),
+  plan: icon('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'),
+  sliders: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  camera: icon('<path d="M4 9a2.5 2.5 0 0 1 2.5-2.5h1.3L9 4.5h6l1.2 2h1.3A2.5 2.5 0 0 1 20 9v7.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.3"/>'),
+  close: icon('<path d="M6 6l12 12M18 6L6 18"/>'),
+  check: icon('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+  alert: icon('<path d="M12 4l9 15.5H3z"/><path d="M12 10v4.5M12 17.2v.3"/>'),
+  left: icon('<path d="M14.5 5.5L8 12l6.5 6.5"/>'),
+  right: icon('<path d="M9.5 5.5L16 12l-6.5 6.5"/>'),
+  plate: icon('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/>'),
+};
+
+// ---------- данные дня ----------
+function ensureToday() {
+  const k = dayKey();
+  if (!S.days[k]) {
+    S.days[k] = { pushups: [], abs: [], goal: { pushups: S.plan.pushups.level, abs: S.plan.abs.level } };
+  }
+  return S.days[k];
+}
+
+const isMet = (d, ex, fallback) => !!d && sum(d[ex]) >= (d.goal?.[ex] ?? fallback);
+const dayDone = (k) => EXS.every((ex) => isMet(S.days[k], ex, Infinity));
+
+// Сколько дней подряд выполнена вся норма. Сегодняшний незаконченный день серию не рвёт.
+function streak() {
+  let k = dayKey();
+  if (!dayDone(k)) k = addDays(k, -1);
+  let n = 0;
+  while (dayDone(k)) {
+    n++;
+    k = addDays(k, -1);
+  }
+  return n;
+}
+
+const latestWeight = () => S.weights.at(-1) || null;
+
+// Норма калорий от последнего записанного веса. null — если данных о себе не хватает.
+function norm() {
+  const w = latestWeight();
+  const p = S.profile;
+  if (!w || !p.sex || !p.age || !p.height) return null;
+  return calcCalories(p, w.kg);
+}
+
+const mealsOn = (k) => S.meals.filter((m) => m.date === k).sort((a, b) => (a.time < b.time ? -1 : 1));
+
+function agoLabel(k) {
+  const n = diffDays(k, dayKey());
+  return n <= 0 ? 'сегодня' : n === 1 ? 'вчера' : `${days(n)} назад`;
+}
+
+function normalizePlan() {
+  for (const ex of EXS) {
+    S.targets[ex] = clamp(Math.round(S.targets[ex]), 1, 500);
+    S.plan[ex].level = clamp(Math.round(S.plan[ex].level), 1, S.targets[ex]);
+  }
+  const d = S.days[dayKey()];
+  if (d) d.goal = { pushups: S.plan.pushups.level, abs: S.plan.abs.level };
+}
+
+// =====================================================================
+// ЭКРАНЫ
+// =====================================================================
+
+function ring(done, goal) {
+  const r = 38;
+  const c = 2 * Math.PI * r;
+  const p = goal > 0 ? Math.min(1, done / goal) : 0;
+  return `
+    <svg class="ring" viewBox="0 0 92 92" width="92" height="92" role="img" aria-label="Сделано ${done} из ${goal}">
+      <circle class="trk" cx="46" cy="46" r="${r}"/>
+      ${p > 0 ? `<circle class="val" cx="46" cy="46" r="${r}" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 46 46)"/>` : ''}
+      <text class="ring-num" x="46" y="48" text-anchor="middle">${done}</text>
+      <text class="ring-sub" x="46" y="63" text-anchor="middle">из ${goal}</text>
+    </svg>`;
+}
+
+function calMeter(eaten, target) {
+  const p = target > 0 ? eaten / target : 0;
+  const state = p > 1 ? 'crit' : p >= 0.9 ? 'warn' : 'ok';
+  const left = target - eaten;
+  const label = left < 0 ? `Перебор на ${num(-left)} ккал` : `Осталось ${num(left)} ккал`;
+  return `
+    <div class="meter ${state}" role="img" aria-label="Съедено ${eaten} из ${target} килокалорий">
+      <i style="width:${Math.min(100, p * 100).toFixed(1)}%"></i>
+    </div>
+    <p class="meter-cap">
+      <span><b>${num(eaten)}</b> из ${num(target)} ккал</span>
+      <span class="state ${state === 'crit' ? 'crit' : ''}">${state === 'crit' ? ICON.alert : ''}${label}</span>
+    </p>`;
+}
+
+// ---------- Сегодня ----------
+function installTip() {
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (standalone || S.settings.hideInstallTip) return '';
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  return `
+    <section class="card tip-card">
+      <div class="grow">
+        <h2>Поставь на экран «Домой»</h2>
+        <p class="muted">${ios
+          ? 'Внизу Safari нажми «Поделиться», затем «На экран „Домой“». Приложение будет открываться как обычная программа и работать без интернета.'
+          : 'Открой эту страницу на iPhone в Safari, нажми «Поделиться», затем «На экран „Домой“».'}</p>
+      </div>
+      <button class="icon-btn" data-act="hide-tip" aria-label="Скрыть подсказку">${ICON.close}</button>
+    </section>`;
+}
+
+function exCard(ex, d) {
+  const goal = S.plan[ex].level;
+  const target = S.targets[ex];
+  const sets = d[ex] || [];
+  const done = sum(sets);
+  const left = Math.max(0, goal - done);
+  const hint = splitSets(goal);
+  const nextHint = hint[Math.min(sets.length, hint.length - 1)] || 1;
+  const size = ui.setSize[ex] ?? (left > 0 ? Math.min(left, nextHint) : nextHint);
+  return `
+    <section class="card" style="--c:var(--c-${ex})">
+      <div class="ex-head">
+        ${ring(done, goal)}
+        <div class="ex-info grow">
+          <h2>${EX[ex].name}</h2>
+          <p class="muted">Норма дня: ${goal}${goal < target ? ` · идём к ${target}` : ' · это полная цель'}</p>
+          ${done >= goal
+            ? `<p class="badge">${ICON.check}Норма выполнена</p>`
+            : `<p class="muted">Осталось ${left} · по плану ${hint.join(' + ')}</p>`}
+        </div>
+      </div>
+      ${sets.length ? `<div class="chips" aria-label="Записанные подходы">${sets.map((n) => `<span class="chip">${n}</span>`).join('')}</div>` : ''}
+      <div class="ex-controls">
+        <div class="stepper">
+          <button type="button" data-act="set-step" data-ex="${ex}" data-d="-1" aria-label="Меньше">−</button>
+          <input id="set-${ex}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="${size}" aria-label="Повторений в подходе" data-change="set-size" data-ex="${ex}">
+          <button type="button" data-act="set-step" data-ex="${ex}" data-d="1" aria-label="Больше">+</button>
+        </div>
+        <button class="btn primary grow" data-act="add-set" data-ex="${ex}">Записать подход</button>
+      </div>
+      ${sets.length ? `<button class="link" data-act="undo-set" data-ex="${ex}">Отменить последний подход (${sets.at(-1)})</button>` : ''}
+    </section>`;
+}
+
+function viewToday() {
+  const k = dayKey();
+  const d = S.days[k] || { pushups: [], abs: [] };
+  const st = streak();
+  const n = norm();
+  const w = latestWeight();
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">${esc(cap(fmtLong(k)))}</p>
+        <h1>Сегодня</h1>
+      </div>
+      <button class="icon-btn" data-act="settings" aria-label="Настройки">${ICON.sliders}</button>
+    </header>
+    ${st > 0 ? `<p class="streak"><i></i>Норма выполнена ${days(st)} подряд</p>` : ''}
+    ${installTip()}
+    ${EXS.map((ex) => exCard(ex, d)).join('')}
+    <section class="card">
+      <div class="row between">
+        <h2>Калории</h2>
+        <button class="btn small" data-act="add-meal">Добавить еду</button>
+      </div>
+      ${n ? calMeter(sum(mealsOn(k).map((m) => m.kcal)), n.target) : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
+    </section>
+    <section class="card">
+      <div class="row between">
+        <div>
+          <h2>Вес</h2>
+          <p class="muted">${w ? `${kgFmt(w.kg)} кг · записан ${agoLabel(w.date)}` : 'Ещё не записан'}</p>
+        </div>
+        <button class="btn small" data-act="weight-sheet">Записать</button>
+      </div>
+    </section>`;
+}
+
+// ---------- Таймер ----------
+const REST_PRESETS = [30, 45, 60, 90, 120];
+
+function restState() {
+  const r = T.rest;
+  return !r ? 'idle' : r.running ? 'run' : r.done ? 'done' : 'pause';
+}
+
+function viewTimer() {
+  const st = restState();
+  const sec = S.settings.restSec;
+  const swRun = T.sw.running;
+  const swHas = swRun || swElapsed() > 0;
+  const restNote = {
+    idle: `Отдых между подходами: ${sec} с`,
+    run: 'Отдыхаем…',
+    pause: 'Пауза',
+    done: 'Отдых окончен — следующий подход',
+  }[st];
+  const restPanel = `
+    <section class="card timer">
+      <p class="timer-digits ${st === 'done' ? 'done' : ''}" data-tick="rest"></p>
+      <div class="track"><i data-tick="rest-bar"></i></div>
+      <p class="muted center">${restNote}</p>
+      <div class="chips">
+        ${REST_PRESETS.map((v) => `<button class="chip-btn ${v === sec ? 'on' : ''}" data-act="rest-preset" data-v="${v}">${v} с</button>`).join('')}
+      </div>
+      <div class="row gap">
+        ${st === 'run' ? '<button class="btn primary grow" data-act="rest-pause">Пауза</button>' : ''}
+        ${st === 'pause' ? '<button class="btn primary grow" data-act="rest-resume">Продолжить</button>' : ''}
+        ${st === 'idle' || st === 'done' ? `<button class="btn primary grow" data-act="rest-start">${st === 'done' ? 'Ещё раз' : 'Старт'}</button>` : ''}
+        ${st === 'run' || st === 'pause' ? '<button class="btn grow" data-act="rest-reset">Сброс</button>' : ''}
+      </div>
+    </section>
+    <p class="muted center">После каждого записанного подхода отдых запускается сам.</p>`;
+  const swPanel = `
+    <section class="card timer">
+      <p class="timer-digits" data-tick="sw"></p>
+      <p class="muted center">Для планки, растяжки и всего, что делается на время</p>
+      <div class="row gap">
+        <button class="btn primary grow" data-act="sw-toggle">${swRun ? 'Пауза' : swHas ? 'Продолжить' : 'Старт'}</button>
+        ${swHas ? '<button class="btn grow" data-act="sw-reset">Сброс</button>' : ''}
+      </div>
+    </section>`;
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">Отдых и секундомер</p>
+        <h1>Таймер</h1>
+      </div>
+    </header>
+    <div class="seg" style="margin-bottom:12px">
+      <button class="${ui.timerMode === 'rest' ? 'on' : ''}" data-act="timer-mode" data-v="rest">Отдых</button>
+      <button class="${ui.timerMode === 'sw' ? 'on' : ''}" data-act="timer-mode" data-v="sw">Секундомер</button>
+    </div>
+    ${ui.timerMode === 'rest' ? restPanel : swPanel}`;
+}
+
+// ---------- Еда ----------
+function viewFood() {
+  const k = ui.foodDate;
+  const isToday = k === dayKey();
+  const meals = mealsOn(k);
+  const n = norm();
+  const eaten = sum(meals.map((m) => m.kcal));
+  const macro = (key) => sum(meals.map((m) => m[key] || 0));
+  const hasMacros = meals.some((m) => m.protein != null || m.fat != null || m.carbs != null);
+  const left = n ? n.target - eaten : 0;
+
+  const summary = n
+    ? `<p class="muted">${left < 0 ? 'Сверх нормы' : 'Осталось на день'}</p>
+       <p class="hero">${num(Math.abs(left))}<small>ккал</small></p>
+       ${calMeter(eaten, n.target)}`
+    : `<p class="muted">Съедено за день</p>
+       <p class="hero">${num(eaten)}<small>ккал</small></p>
+       <p class="muted" style="margin-top:8px">Запиши вес — и появится норма на день.</p>`;
+
+  const macros = hasMacros
+    ? `<div class="macros">
+        <div><b>${macro('protein')} г</b><span>белки${n ? ` из ${n.protein}` : ''}</span></div>
+        <div><b>${macro('fat')} г</b><span>жиры${n ? ` из ${n.fat}` : ''}</span></div>
+        <div><b>${macro('carbs')} г</b><span>углеводы${n ? ` из ${n.carbs}` : ''}</span></div>
+      </div>`
+    : '';
+
+  const list = meals.length
+    ? meals
+        .map((m) => {
+          const bits = [m.time];
+          if (m.protein != null) bits.push(`Б ${m.protein}`);
+          if (m.fat != null) bits.push(`Ж ${m.fat}`);
+          if (m.carbs != null) bits.push(`У ${m.carbs}`);
+          return `
+            <button class="meal" data-act="edit-meal" data-id="${m.id}">
+              <span class="thumb">${m.photoId ? `<img data-photo="${m.photoId}" alt="" hidden>` : ICON.plate}</span>
+              <span class="meal-main"><b>${esc(m.name)}</b><small>${esc(bits.join(' · '))}</small></span>
+              <span class="meal-kcal">${num(m.kcal)} <small>ккал</small></span>
+            </button>`;
+        })
+        .join('')
+    : '<p class="empty">Пока ничего не записано. Сфотографируй еду или введи калории вручную.</p>';
+
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">Дневник питания</p>
+        <h1>Еда</h1>
+      </div>
+    </header>
+    <div class="datenav">
+      <button class="icon-btn" data-act="food-day" data-d="-1" aria-label="Предыдущий день">${ICON.left}</button>
+      <span>${isToday ? 'Сегодня, ' : ''}${esc(fmtDay(k))}</span>
+      <button class="icon-btn" data-act="food-day" data-d="1" aria-label="Следующий день" ${isToday ? 'disabled' : ''}>${ICON.right}</button>
+    </div>
+    <section class="card">${summary}${macros}</section>
+    <button class="btn primary block" style="margin:0 0 12px" data-act="add-meal">${ICON.camera}Добавить еду</button>
+    <section class="card meals">
+      <h2>Что съедено</h2>
+      ${list}
+    </section>`;
+}
+
+// ---------- Вес ----------
+function weightChart(pts) {
+  const W = 340, H = 200, L = 38, R = 48, Tp = 16, B = 26;
+  const iw = W - L - R;
+  const ih = H - Tp - B;
+  const x0 = pts[0].date;
+  const span = Math.max(1, diffDays(x0, pts.at(-1).date));
+  const vals = pts.map((p) => p.kg);
+  const vMin = Math.min(...vals);
+  const vMax = Math.max(...vals);
+  // Небольшой запас сверху и снизу, чтобы линия не прилипала к краям графика.
+  const room = Math.max(0.2, (vMax - vMin) * 0.12);
+  const { lo, hi, step } = niceScale(vMin - room, vMax + room);
+  const X = (k) => L + (diffDays(x0, k) / span) * iw;
+  const Y = (v) => Tp + (1 - (v - lo) / (hi - lo)) * ih;
+  const dec = step < 1 ? 1 : 0;
+
+  let grid = '';
+  for (let v = lo; v <= hi + step / 2; v += step) {
+    const y = Y(v).toFixed(1);
+    grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/>
+      <text class="tick" x="${L - 6}" y="${y}" dy="3.5" text-anchor="end">${num(v, dec)}</text>`;
+  }
+
+  const P = pts.map((p) => ({ x: X(p.date), y: Y(p.kg) }));
+  const xy = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+  const line = P.map((p, i) => `${i ? 'L' : 'M'}${xy(p)}`).join('');
+  const base = Tp + ih;
+  const area = `${line}L${P.at(-1).x.toFixed(1)},${base}L${P[0].x.toFixed(1)},${base}Z`;
+  const last = P.at(-1);
+  const dots = pts.length <= 14
+    ? P.slice(0, -1).map((p) => `<circle class="dot" cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.5"/>`).join('')
+    : '';
+
+  charts.set('weight', {
+    kind: 'line',
+    W,
+    pts: P.map((p, i) => ({ x: p.x, y: p.y, value: `${kgFmt(pts[i].kg)} кг`, label: fmtDay(pts[i].date) })),
+  });
+
+  return `
+    <div class="chart" data-chart="weight" tabindex="0" role="img" style="--c:var(--c-weight)"
+         aria-label="График веса: ${kgFmt(pts[0].kg)} кг ${fmtDay(pts[0].date)}, ${kgFmt(pts.at(-1).kg)} кг ${fmtDay(pts.at(-1).date)}">
+      <svg viewBox="0 0 ${W} ${H}">
+        ${grid}
+        <path class="area" d="${area}"/>
+        <path class="line" d="${line}"/>
+        <line class="xhair" x1="0" x2="0" y1="${Tp}" y2="${base}" visibility="hidden"/>
+        ${dots}
+        <circle class="dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="4.5"/>
+        <circle class="dot hover" r="5" visibility="hidden"/>
+        <text class="endlabel" x="${(last.x + 9).toFixed(1)}" y="${last.y.toFixed(1)}" dy="4">${kgFmt(pts.at(-1).kg)}</text>
+        <text class="tick" x="${L}" y="${H - 6}">${fmtShort(pts[0].date)}</text>
+        <text class="tick" x="${W - R}" y="${H - 6}" text-anchor="end">${fmtShort(pts.at(-1).date)}</text>
+      </svg>
+      <div class="tip" hidden></div>
+    </div>`;
+}
+
+function normCard(n) {
+  if (!n) {
+    return `
+      <section class="card">
+        <h2>Норма калорий</h2>
+        <p class="muted">Запиши вес и заполни данные о себе в настройках — приложение посчитает, сколько калорий можно в день.</p>
+        <button class="btn small" style="margin-top:12px" data-act="settings">Открыть настройки</button>
+      </section>`;
+  }
+  const g = GOALS[S.profile.goal] || GOALS.keep;
+  const wk = Math.abs(n.weeklyKg);
+  const trend = wk < 0.05 ? 'Вес должен держаться на месте.' : `Это примерно ${n.weeklyKg < 0 ? '−' : '+'}${num(wk, 1)} кг в неделю.`;
+  return `
+    <section class="card">
+      <h2>Норма калорий</h2>
+      <p class="stat">${num(n.target)}<small>ккал в день</small></p>
+      <ul class="explain">
+        <li><span>Тело тратит в покое</span><b>${num(n.bmr)}</b></li>
+        <li><span>С учётом твоей активности</span><b>${num(n.tdee)}</b></li>
+        <li><span>Цель «${g.label.toLowerCase()}» — ${g.note}</span><b>${num(n.target)}</b></li>
+        <li><span>Белки / жиры / углеводы</span><b>${n.protein} / ${n.fat} / ${n.carbs} г</b></li>
+      </ul>
+      <p class="muted" style="margin-top:8px">${trend} Норма пересчитывается сама каждый раз, когда записываешь вес.${n.floored ? ' Ниже этой цифры опускаться не стоит без врача.' : ''}</p>
+      <button class="btn small" style="margin-top:12px" data-act="settings">Изменить данные о себе</button>
+    </section>`;
+}
+
+function viewWeight() {
+  const w = latestWeight();
+  const range = ui.weightRange;
+  const from = range ? addDays(dayKey(), -range) : '0000-00-00';
+  const pts = S.weights.filter((x) => x.date >= from);
+  const delta = pts.length >= 2 ? pts.at(-1).kg - pts[0].kg : null;
+  const deltaText = delta == null
+    ? ''
+    : Math.abs(delta) < 0.05
+      ? 'без изменений'
+      : `${delta > 0 ? '+' : '−'}${kgFmt(Math.abs(delta))} кг`;
+  const history = S.weights.slice(-30).reverse();
+
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">Вес и норма калорий</p>
+        <h1>Вес</h1>
+      </div>
+    </header>
+    <section class="card">
+      <p class="muted">${w ? `Последняя запись — ${agoLabel(w.date)}` : 'Вес ещё не записан'}</p>
+      <p class="hero">${w ? kgFmt(w.kg) : '—'}<small>кг</small></p>
+      <form data-form="weight" class="row gap" style="margin-top:14px" novalidate>
+        <label class="field grow" style="margin:0">
+          <input name="kg" inputmode="decimal" autocomplete="off" placeholder="Вес сегодня, кг" aria-label="Вес сегодня, кг">
+        </label>
+        <button class="btn primary">Записать</button>
+      </form>
+    </section>
+    ${normCard(norm())}
+    <section class="card">
+      <div class="row between">
+        <h2>Как меняется вес</h2>
+        <span class="muted">${deltaText}</span>
+      </div>
+      <div class="chips">
+        ${[[30, '30 дней'], [90, '90 дней'], [0, 'Всё время']].map(([v, label]) => `<button class="chip-btn ${v === range ? 'on' : ''}" data-act="w-range" data-v="${v}">${label}</button>`).join('')}
+      </div>
+      ${pts.length >= 2 ? weightChart(pts) : '<p class="empty">График появится, когда будет хотя бы две записи веса за этот период.</p>'}
+    </section>
+    ${history.length ? `
+      <section class="card">
+        <h2>Записи</h2>
+        <ul class="explain">
+          ${history.map((x) => `<li><span>${esc(fmtDay(x.date))}</span><b>${kgFmt(x.kg)} кг</b><button class="x" data-act="del-weight" data-date="${x.date}" aria-label="Удалить запись за ${esc(fmtDay(x.date))}">×</button></li>`).join('')}
+        </ul>
+      </section>` : ''}`;
+}
+
+// ---------- План ----------
+function barsChart(ex, keys) {
+  const W = 340, H = 150, L = 30, R = 6, Tp = 10, B = 22;
+  const iw = W - L - R;
+  const ih = H - Tp - B;
+  const today = dayKey();
+  const vals = keys.map((k) => sum(S.days[k]?.[ex]));
+  const goals = keys.map((k) => S.days[k]?.goal?.[ex] ?? (k === today ? S.plan[ex].level : null));
+  const max = Math.max(1, ...vals, ...goals.map((g) => g ?? 0));
+  const { hi, step } = niceScale(0, max, 3, 1);
+  const slot = iw / keys.length;
+  const bw = Math.min(24, slot - 4);
+  const Y = (v) => Tp + (1 - v / hi) * ih;
+  const base = Tp + ih;
+
+  let grid = '';
+  for (let v = 0; v <= hi + step / 2; v += step) {
+    const y = Y(v).toFixed(1);
+    grid += `<line class="${v === 0 ? 'axis' : 'grid'}" x1="${L}" x2="${W - R}" y1="${y}" y2="${y}"/>
+      <text class="tick" x="${L - 6}" y="${y}" dy="3.5" text-anchor="end">${v}</text>`;
+  }
+
+  let marks = '';
+  const pts = [];
+  keys.forEach((k, i) => {
+    const cx = L + slot * (i + 0.5);
+    const x = cx - bw / 2;
+    const v = vals[i];
+    const y = Y(v);
+    if (v > 0) {
+      const h = base - y;
+      const r = Math.min(4, h, bw / 2);
+      marks += `<path class="bar" data-i="${i}" d="M${x.toFixed(1)},${base}V${(y + r).toFixed(1)}Q${x.toFixed(1)},${y.toFixed(1)} ${(x + r).toFixed(1)},${y.toFixed(1)}H${(x + bw - r).toFixed(1)}Q${(x + bw).toFixed(1)},${y.toFixed(1)} ${(x + bw).toFixed(1)},${(y + r).toFixed(1)}V${base}Z"/>`;
+    }
+    if (goals[i] != null) {
+      const gy = Y(goals[i]).toFixed(1);
+      marks += `<line class="goal" x1="${(cx - slot / 2 + 2).toFixed(1)}" x2="${(cx + slot / 2 - 2).toFixed(1)}" y1="${gy}" y2="${gy}"/>`;
+    }
+    marks += `<text class="tick" x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle">${keyToDate(k).getDate()}</text>`;
+    pts.push({
+      x: cx,
+      y: Math.min(y, goals[i] != null ? Y(goals[i]) : y),
+      value: goals[i] != null ? `${v} из ${goals[i]}` : String(v),
+      label: fmtDay(k),
+    });
+  });
+
+  charts.set(ex, { kind: 'bar', W, pts });
+  return `
+    <div class="chart" data-chart="${ex}" tabindex="0" role="img" style="--c:var(--c-${ex})"
+         aria-label="${EX[ex].name} за 14 дней, по дням: ${vals.join(', ')}">
+      <svg viewBox="0 0 ${W} ${H}">${grid}${marks}</svg>
+      <div class="tip" hidden></div>
+    </div>`;
+}
+
+function weekRow(ex) {
+  const e = S.plan[ex];
+  const today = dayKey();
+  let met = 0;
+  const cells = Array.from({ length: 7 }, (_, i) => {
+    const k = addDays(e.weekStart, i);
+    const ok = isMet(S.days[k], ex, e.level);
+    if (ok) met++;
+    const cls = [ok ? 'ok' : k < today ? 'miss' : '', k === today ? 'now' : ''].join(' ').trim();
+    return `<i class="${cls}"></i>`;
+  }).join('');
+  return `
+    <div class="week-row" style="--c:var(--c-${ex})">
+      <div class="row between">
+        <b>${EX[ex].name}: ${e.level} в день</b>
+        <span class="muted">выполнено ${met} из ${NEED_DAYS}</span>
+      </div>
+      <div class="week-days" role="img" aria-label="Норма выполнена в ${days(met)} из семи">${cells}</div>
+      <div class="row gap">
+        <button class="btn small grow" data-act="level" data-ex="${ex}" data-dir="-1">Тяжело — убавить</button>
+        <button class="btn small grow" data-act="level" data-ex="${ex}" data-dir="1">Легко — прибавить</button>
+      </div>
+    </div>`;
+}
+
+function viewPlan() {
+  const p = S.plan;
+  const start = p.pushups.weekStart;
+  const lad = {
+    pushups: ladder(p.pushups.level, S.targets.pushups, PACE[p.pace].pushups),
+    abs: ladder(p.abs.level, S.targets.abs, PACE[p.pace].abs),
+  };
+  const n = Math.max(lad.pushups.length, lad.abs.length);
+  const rows = Array.from({ length: n }, (_, i) => ({
+    from: addDays(start, 7 * i),
+    to: addDays(start, 7 * i + 6),
+    pushups: lad.pushups[Math.min(i, lad.pushups.length - 1)],
+    abs: lad.abs[Math.min(i, lad.abs.length - 1)],
+  }));
+  const keys = Array.from({ length: 14 }, (_, i) => addDays(dayKey(), i - 13));
+  const cell = (k, ex) => {
+    const d = S.days[k];
+    const g = d?.goal?.[ex];
+    return `${sum(d?.[ex])}${g != null ? ` из ${g}` : ''}`;
+  };
+  const log = p.log.slice(-8).reverse();
+
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">Путь к ${S.targets.pushups} отжиманиям и ${S.targets.abs} на пресс</p>
+        <h1>План</h1>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>Эта неделя</h2>
+      <p class="muted">${esc(fmtDay(start))} – ${esc(fmtDay(addDays(start, 6)))}. Выполни норму хотя бы ${NEED_DAYS} дней из 7 — и со следующей недели она вырастет.</p>
+      ${EXS.map(weekRow).join('')}
+      <div class="legend">
+        <span><i class="ok"></i>норма выполнена</span>
+        <span><i class="miss"></i>пропуск</span>
+        <span><i class="now"></i>сегодня</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>План по неделям</h2>
+      <p class="muted">${n > 1
+        ? `Если засчитывать каждую неделю, полная цель начнётся ${esc(fmtDay(rows.at(-1).from))}.`
+        : 'Цель достигнута — теперь просто держим норму каждый день.'}</p>
+      <table style="margin-top:8px">
+        <thead><tr><th>Неделя</th><th>Отжимания</th><th>Пресс</th></tr></thead>
+        <tbody>
+          ${rows.map((r, i) => `<tr class="${i === 0 ? 'cur' : ''}"><td>${esc(fmtShort(r.from))} – ${esc(fmtShort(r.to))}${i === 0 ? ' · сейчас' : ''}</td><td>${r.pushups}</td><td>${r.abs}</td></tr>`).join('')}
+        </tbody>
+      </table>
+      <div class="field">
+        <span>Темп роста нормы за неделю</span>
+        <div class="seg">
+          ${Object.entries(PACE).map(([id, v]) => `<button class="${id === p.pace ? 'on' : ''}" data-act="pace" data-v="${id}">${v.label}</button>`).join('')}
+        </div>
+      </div>
+      <p class="muted" style="margin-top:8px">Сейчас: +${PACE[p.pace].pushups} отжимания и +${PACE[p.pace].abs} на пресс за каждую засчитанную неделю.</p>
+    </section>
+
+    <section class="card">
+      <h2>Последние 14 дней</h2>
+      <p class="muted">Столбик — сколько сделано, чёрточка — норма того дня. Нажми на день, чтобы увидеть цифры.</p>
+      <p class="chart-title">Отжимания <span>${esc(fmtShort(keys[0]))} – ${esc(fmtShort(keys.at(-1)))}</span></p>
+      ${barsChart('pushups', keys)}
+      <p class="chart-title">Пресс <span>${esc(fmtShort(keys[0]))} – ${esc(fmtShort(keys.at(-1)))}</span></p>
+      ${barsChart('abs', keys)}
+      <details class="tbl">
+        <summary>Показать таблицей</summary>
+        <table>
+          <thead><tr><th>День</th><th>Отжимания</th><th>Пресс</th></tr></thead>
+          <tbody>
+            ${keys.slice().reverse().map((k) => `<tr><td>${esc(fmtShort(k))}</td><td>${cell(k, 'pushups')}</td><td>${cell(k, 'abs')}</td></tr>`).join('')}
+          </tbody>
+        </table>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>Как это работает</h2>
+      <ol class="rules">
+        <li>Каждый день делаешь норму дня — в любое число подходов, хоть по три раза.</li>
+        <li>Выполнил норму ${NEED_DAYS} дней из 7 — со следующей недели она становится больше.</li>
+        <li>Не получилось — неделя повторяется с той же нормой. Это нормально: план подстраивается под тебя.</li>
+        <li>Дошёл до ${S.targets.pushups} и ${S.targets.abs} — норма больше не растёт, просто держишь её.</li>
+      </ol>
+    </section>
+
+    ${log.length ? `
+      <section class="card">
+        <h2>Прошлые недели</h2>
+        <ul class="explain">
+          ${log.map((l) => `<li><span>${esc(fmtShort(l.weekStart))} – ${esc(fmtShort(addDays(l.weekStart, 6)))} · ${EX[l.ex].name.toLowerCase()} по ${l.level}</span><b>${l.met} из 7 · ${l.passed ? 'засчитана' : 'повтор'}</b></li>`).join('')}
+        </ul>
+      </section>` : ''}`;
+}
+
+// ---------- Первый запуск ----------
+function seg(name, options, value, auto = false) {
+  return `<div class="seg" role="radiogroup">${options
+    .map(([v, label]) => `<label><input type="radio" name="${name}" value="${v}" ${String(v) === String(value) ? 'checked' : ''} ${auto ? `data-set="${name}"` : ''}><span>${label}</span></label>`)
+    .join('')}</div>`;
+}
+
+const goalOptions = () => Object.entries(GOALS).map(([id, g]) => [id, g.label]);
+
+function activitySelect(value, attrs = '') {
+  return `<select name="activity" ${attrs}>${ACTIVITY.map(([v, label]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${label}</option>`).join('')}</select>`;
+}
+
+function viewOnboarding() {
+  return `
+    <div class="onb">
+      <p class="eyebrow">Фитнес-трекер</p>
+      <h1>Настроим под тебя</h1>
+      <p class="muted">Цель — ${S.targets.pushups} отжиманий и ${S.targets.abs} на пресс каждый день. Начнём с того, что получается сейчас, и будем прибавлять понемногу каждую неделю.</p>
+      <form data-form="onboarding" novalidate>
+        <section class="card">
+          <h2>О себе</h2>
+          <p class="muted">Нужно, чтобы посчитать норму калорий на день.</p>
+          <div class="field"><span>Пол</span>${seg('sex', [['m', 'Мужской'], ['f', 'Женский']], '')}</div>
+          <div class="grid3">
+            <label class="field"><span>Возраст</span><input name="age" inputmode="numeric" autocomplete="off" placeholder="лет"></label>
+            <label class="field"><span>Рост</span><input name="height" inputmode="numeric" autocomplete="off" placeholder="см"></label>
+            <label class="field"><span>Вес</span><input name="kg" inputmode="decimal" autocomplete="off" placeholder="кг"></label>
+          </div>
+          <label class="field"><span>Активность в обычную неделю</span>${activitySelect(S.profile.activity)}</label>
+          <div class="field"><span>Что хочешь с весом</span>${seg('goal', goalOptions(), S.profile.goal)}</div>
+        </section>
+        <section class="card">
+          <h2>Сколько получается сейчас</h2>
+          <p class="muted">За весь день, в несколько подходов. Не уверен — оставь как есть, потом легко поправить.</p>
+          <div class="grid2">
+            <label class="field"><span>Отжимания в день</span><input name="pushups" inputmode="numeric" autocomplete="off" value="${S.plan.pushups.level}"></label>
+            <label class="field"><span>Пресс в день</span><input name="abs" inputmode="numeric" autocomplete="off" value="${S.plan.abs.level}"></label>
+          </div>
+        </section>
+        <button class="btn primary block">Начать</button>
+      </form>
+    </div>`;
+}
+
+// =====================================================================
+// ВЫЕЗЖАЮЩИЕ ОКНА
+// =====================================================================
+
+const sheetHead = (title) => `
+  <div class="sheet-head">
+    <h2>${title}</h2>
+    <button type="button" class="icon-btn" data-act="close-sheet" aria-label="Закрыть">${ICON.close}</button>
+  </div>`;
+
+function openSheet(html) {
+  $('#sheet-root').innerHTML = `<div class="backdrop" data-act="close-sheet"></div><div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
+  document.body.classList.add('locked');
+}
+
+function closeSheet() {
+  $('#sheet-root').innerHTML = '';
+  document.body.classList.remove('locked');
+  ui.meal = null;
+}
+
+// Вопрос «точно?» перед тем, как что-то удалить или заменить.
+function ask(text, okLabel) {
+  return new Promise((resolve) => {
+    const root = $('#confirm-root');
+    root.innerHTML = `
+      <div class="backdrop" data-r="0"></div>
+      <div class="confirm" role="alertdialog" aria-modal="true">
+        <p>${esc(text)}</p>
+        <div class="row gap">
+          <button class="btn grow" data-r="0">Отмена</button>
+          <button class="btn primary grow" data-r="1">${esc(okLabel)}</button>
+        </div>
+      </div>`;
+    root.onclick = (e) => {
+      const b = e.target.closest('[data-r]');
+      if (!b) return;
+      root.onclick = null;
+      root.innerHTML = '';
+      resolve(b.dataset.r === '1');
+    };
+  });
+}
+
+function weightSheet() {
+  return `
+    ${sheetHead('Записать вес')}
+    <form data-form="weight" novalidate>
+      <label class="field"><span>Вес сегодня, кг</span><input name="kg" inputmode="decimal" autocomplete="off" placeholder="Например: 82,4"></label>
+      <button class="btn primary block">Записать</button>
+    </form>`;
+}
+
+function settingsSheet() {
+  const p = S.profile;
+  const s = S.settings;
+  const numField = (label, path, value, min, max, type = 'int') => `
+    <label class="field"><span>${label}</span>
+      <input inputmode="${type === 'int' ? 'numeric' : 'decimal'}" autocomplete="off" value="${value ?? ''}" data-set="${path}" data-type="${type}" data-min="${min}" data-max="${max}">
+    </label>`;
+  return `
+    ${sheetHead('Настройки')}
+
+    <h3 style="margin-top:6px">О себе</h3>
+    <p class="muted">По этим данным и последнему весу считается норма калорий.</p>
+    <div class="field"><span>Пол</span>${seg('profile.sex', [['m', 'Мужской'], ['f', 'Женский']], p.sex, true)}</div>
+    <div class="grid2">
+      ${numField('Возраст, лет', 'profile.age', p.age, 10, 100)}
+      ${numField('Рост, см', 'profile.height', p.height, 120, 230)}
+    </div>
+    <label class="field"><span>Активность в обычную неделю</span>${activitySelect(p.activity, 'data-set="profile.activity" data-type="float" data-min="1" data-max="2"')}</label>
+    <div class="field"><span>Что хочешь с весом</span>${seg('profile.goal', goalOptions(), p.goal, true)}</div>
+
+    <h3>Тренировки</h3>
+    <div class="grid2">
+      ${numField('Цель: отжимания', 'targets.pushups', S.targets.pushups, 1, 500)}
+      ${numField('Цель: пресс', 'targets.abs', S.targets.abs, 1, 500)}
+    </div>
+    <div class="grid2">
+      ${numField('Норма сейчас: отжимания', 'plan.pushups.level', S.plan.pushups.level, 1, 500)}
+      ${numField('Норма сейчас: пресс', 'plan.abs.level', S.plan.abs.level, 1, 500)}
+    </div>
+    ${numField('Отдых между подходами, секунд', 'settings.restSec', s.restSec, 5, 600)}
+    <label class="switch">Звуковой сигнал в конце отдыха
+      <input type="checkbox" data-set="settings.sound" data-type="bool" ${s.sound ? 'checked' : ''}>
+    </label>
+
+    <h3>Калории по фото</h3>
+    <p class="muted">Приложение может само оценивать калории по фотографии еды. Для этого нужен ключ Claude API — это как пароль к сервису, который распознаёт еду. Получить его можно на platform.claude.com в разделе API keys. Сервис платный: одно фото стоит примерно 1–3 цента на самой точной модели и доли цента на самой дешёвой.</p>
+    <label class="field"><span>Ключ API</span>
+      <input type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="sk-ant-…" value="${esc(s.apiKey)}" data-set="settings.apiKey" data-type="str">
+    </label>
+    <label class="field"><span>Модель</span>
+      <select data-set="settings.model" data-type="str">${MODELS.map((m) => `<option value="${m.id}" ${m.id === s.model ? 'selected' : ''}>${m.label}</option>`).join('')}</select>
+    </label>
+    <p class="muted" style="margin-top:8px">Ключ хранится только на этом устройстве и отправляется только на api.anthropic.com вместе с фото. Без ключа всё работает, просто калории вводятся вручную.</p>
+
+    <h3>Данные</h3>
+    <p class="muted">Все записи хранятся только на этом устройстве. Сохраняй копию время от времени — тогда их можно будет вернуть на новом телефоне. Фотографии и ключ в копию не попадают.</p>
+    <button class="btn block" data-act="export">Сохранить копию данных</button>
+    <button class="btn block" data-act="import">Загрузить из копии</button>`;
+}
+
+// ---------- окно «Еда» ----------
+function photoBox(url) {
+  if (!url) {
+    return `<button type="button" class="photo-btn" data-act="pick-photo">${ICON.camera}<span>Сфотографировать еду</span><small>или выбрать из галереи</small></button>`;
+  }
+  return `
+    <img src="${url}" alt="Фото еды">
+    <div class="photo-actions">
+      <button type="button" class="btn small grow" data-act="pick-photo">Другое фото</button>
+      ${S.settings.apiKey ? '<button type="button" class="btn small grow" data-act="ai-run">Посчитать по фото</button>' : ''}
+    </div>`;
+}
+
+function mealSheet(m) {
+  const val = (v) => (v == null ? '' : esc(v));
+  return `
+    ${sheetHead(m ? 'Изменить запись' : 'Новая еда')}
+    <form data-form="meal" novalidate>
+      <div class="photo-box" id="meal-photo">${photoBox(null)}</div>
+      <p class="ai-status" id="ai-status" hidden></p>
+      ${S.settings.apiKey ? '' : '<p class="muted small" style="margin-top:8px">Чтобы калории считались по фото сами, добавь ключ в «Настройки» → «Калории по фото». Пока их можно ввести вручную.</p>'}
+      <label class="field"><span>Что это</span><input name="name" maxlength="80" autocomplete="off" placeholder="Например: гречка с курицей" value="${val(m?.name)}"></label>
+      <label class="field"><span>Калории, ккал</span><input name="kcal" inputmode="numeric" autocomplete="off" placeholder="0" value="${val(m?.kcal)}"></label>
+      <div class="grid3">
+        <label class="field"><span>Белки, г</span><input name="protein" inputmode="numeric" autocomplete="off" value="${val(m?.protein)}"></label>
+        <label class="field"><span>Жиры, г</span><input name="fat" inputmode="numeric" autocomplete="off" value="${val(m?.fat)}"></label>
+        <label class="field"><span>Углеводы, г</span><input name="carbs" inputmode="numeric" autocomplete="off" value="${val(m?.carbs)}"></label>
+      </div>
+      <button class="btn primary block">Сохранить</button>
+      ${m ? '<button type="button" class="btn danger block" data-act="del-meal">Удалить запись</button>' : ''}
+    </form>`;
+}
+
+async function loadPhoto(id) {
+  if (photoCache.has(id)) return photoCache.get(id);
+  try {
+    const url = await getPhoto(id);
+    if (!url) return null;
+    if (photoCache.size > 30) photoCache.clear();
+    photoCache.set(id, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function openMealSheet(id = null) {
+  const m = id ? S.meals.find((x) => x.id === id) : null;
+  const ctx = {
+    id: m?.id ?? null,
+    date: m?.date ?? (ui.tab === 'food' ? ui.foodDate : dayKey()),
+    photo: null,
+    photoDirty: false,
+    busy: false,
+    aiName: null,
+  };
+  ui.meal = ctx;
+  openSheet(mealSheet(m));
+  if (m?.photoId) {
+    loadPhoto(m.photoId).then((url) => {
+      if (!url || ui.meal !== ctx || ctx.photoDirty) return;
+      ctx.photo = url;
+      $('#meal-photo').innerHTML = photoBox(url);
+    });
+  }
+}
+
+// Уменьшаем фото до 1280 пикселей: так оно занимает мало места и быстро отправляется.
+async function fileToJpeg(file, max = 1280, quality = 0.82) {
+  const src = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Не получилось открыть это фото'));
+      i.src = src;
+    });
+    const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(src);
+  }
+}
+
+async function onPhotoPicked(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  const ctx = ui.meal;
+  if (!file || !ctx) return;
+  try {
+    const url = await fileToJpeg(file);
+    if (ui.meal !== ctx) return;
+    ctx.photo = url;
+    ctx.photoDirty = true;
+    $('#meal-photo').innerHTML = photoBox(url);
+    if (S.settings.apiKey) runEstimate();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function setAiStatus(kind, text) {
+  const el = $('#ai-status');
+  if (!el) return;
+  el.hidden = !text;
+  el.className = `ai-status ${kind}`;
+  el.replaceChildren();
+  if (kind === 'busy') {
+    const sp = document.createElement('i');
+    sp.className = 'spinner';
+    el.append(sp);
+  }
+  const span = document.createElement('span');
+  span.textContent = text; // ответ сервиса вставляем как текст, не как разметку
+  el.append(span);
+}
+
+async function runEstimate() {
+  const ctx = ui.meal;
+  if (!ctx || ctx.busy || !ctx.photo) return;
+  const form = $('form[data-form="meal"]');
+  const typed = form.elements.name.value.trim();
+  ctx.busy = true;
+  setAiStatus('busy', 'Считаю калории по фото…');
+  try {
+    const r = await estimateMeal({
+      apiKey: S.settings.apiKey,
+      model: S.settings.model,
+      imageDataUrl: ctx.photo,
+      hint: typed && typed !== ctx.aiName ? typed : '',
+    });
+    if (ui.meal !== ctx) return;
+    if (!r.isFood) {
+      setAiStatus('warn', r.comment || 'На фото не видно еды. Введи калории вручную.');
+      return;
+    }
+    const f = $('form[data-form="meal"]').elements;
+    f.name.value = r.name;
+    f.kcal.value = r.kcal;
+    f.protein.value = r.protein;
+    f.fat.value = r.fat;
+    f.carbs.value = r.carbs;
+    ctx.aiName = r.name;
+    setAiStatus('ok', `Оценка по фото${r.grams ? `: порция около ${r.grams} г` : ''}. ${r.comment} Проверь цифры и поправь, если нужно.`);
+  } catch (e) {
+    if (ui.meal === ctx) setAiStatus('err', e.message);
+  } finally {
+    ctx.busy = false;
+  }
+}
+
+// =====================================================================
+// ТАЙМЕРЫ
+// =====================================================================
+// Таймер помнит не «сколько осталось», а «во сколько закончится». Поэтому он
+// показывает верное время, даже если телефон заблокировали или свернули приложение.
+
+const TKEY = 'fittrack.timer';
+let T = { rest: null, sw: { running: false, startAt: 0, acc: 0 } };
+try {
+  const saved = JSON.parse(localStorage.getItem(TKEY) || 'null');
+  if (saved?.sw) T = saved;
+} catch {
+  /* нет сохранённого таймера — начинаем с чистого */
+}
+if (T.rest?.done || (T.rest?.running && Date.now() >= T.rest.endAt)) T.rest = null;
+
+const saveTimers = () => {
+  try {
+    localStorage.setItem(TKEY, JSON.stringify(T));
+  } catch {
+    /* таймер просто не переживёт перезапуск */
+  }
+};
+
+function timersChanged() {
+  saveTimers();
+  syncWakeLock();
+  if (S.onboarded && ui.tab === 'timer') render();
+  else paintRestbar();
+  paintTimers();
+}
+
+function startRest(sec) {
+  T.rest = { running: true, dur: sec * 1000, endAt: Date.now() + sec * 1000 };
+  timersChanged();
+}
+
+function swElapsed(now = Date.now()) {
+  return T.sw.acc + (T.sw.running ? now - T.sw.startAt : 0);
+}
+
+function restLeft(now) {
+  const r = T.rest;
+  if (!r) return S.settings.restSec * 1000;
+  if (r.running) return Math.max(0, r.endAt - now);
+  return r.done ? 0 : r.left;
+}
+
+function paintTimers(now = Date.now()) {
+  const r = T.rest;
+  const left = restLeft(now);
+  for (const el of $$('[data-tick="rest"]')) el.textContent = mmss(left);
+  for (const el of $$('[data-tick="rest-bar"]')) {
+    const p = !r ? 0 : r.done ? 1 : 1 - left / r.dur;
+    el.style.width = `${(clamp(p, 0, 1) * 100).toFixed(1)}%`;
+  }
+  for (const el of $$('[data-tick="sw"]')) {
+    const t = Math.floor(swElapsed(now) / 100);
+    el.textContent = `${Math.floor(t / 600)}:${pad(Math.floor(t / 10) % 60)},${t % 10}`;
+  }
+}
+
+function paintRestbar() {
+  const bar = $('#restbar');
+  const r = T.rest;
+  const show = S.onboarded && !!r && ui.tab !== 'timer';
+  bar.hidden = !show;
+  document.body.classList.toggle('has-restbar', show);
+  if (!show) {
+    bar.innerHTML = '';
+    return;
+  }
+  bar.innerHTML = r.done
+    ? `<div class="restbar-in"><b class="grow">Отдых окончен — следующий подход</b><button class="btn small" data-act="rest-reset">Ок</button></div>`
+    : `<div class="restbar-in">
+        <span>${r.running ? 'Отдых' : 'Пауза'}</span>
+        <b class="rest-digits grow" data-tick="rest"></b>
+        ${r.running
+          ? '<button class="btn small" data-act="rest-add">+15 с</button><button class="btn small" data-act="rest-reset">Пропустить</button>'
+          : '<button class="btn small" data-act="rest-resume">Продолжить</button><button class="btn small" data-act="rest-reset">Сброс</button>'}
+      </div>`;
+}
+
+// Звук. Телефон разрешает звук только после первого нажатия пользователя,
+// поэтому «включаем» его при любом нажатии.
+let audio = null;
+function unlockAudio() {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch {
+    /* звука не будет — таймер всё равно покажет конец отдыха на экране */
+  }
+}
+
+function beep() {
+  if (!S.settings.sound || !audio || audio.state !== 'running') return;
+  const t0 = audio.currentTime;
+  for (let i = 0; i < 3; i++) {
+    const t = t0 + i * 0.32;
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.5, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.26);
+  }
+}
+
+// Не даём экрану погаснуть, пока идёт таймер.
+let wakeLock = null;
+async function syncWakeLock() {
+  const need = (T.rest?.running || T.sw.running) && document.visibilityState === 'visible';
+  try {
+    if (need && !wakeLock && 'wakeLock' in navigator) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    } else if (!need && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch {
+    /* не вышло — экран погаснет как обычно, таймер продолжит идти */
+  }
+}
+
+function tick() {
+  const now = Date.now();
+  const r = T.rest;
+  if (r?.running && now >= r.endAt) {
+    T.rest = { done: true, at: now };
+    beep();
+    timersChanged();
+  } else if (r?.done && now - r.at > 10000) {
+    T.rest = null;
+    timersChanged();
+  }
+  if (dayKey() !== ui.day) dayRolled();
+  paintTimers(now);
+}
+
+// Наступила полночь, пока приложение открыто.
+function dayRolled() {
+  const prev = ui.day;
+  ui.day = dayKey();
+  if (ui.foodDate === prev) ui.foodDate = ui.day;
+  ui.setSize = {};
+  if (S.onboarded && rollPlan(S, ui.day)) {
+    normalizePlan();
+    persist();
+  }
+  render();
+}
+
+// =====================================================================
+// ГРАФИКИ: подсказка по нажатию
+// =====================================================================
+let chartHiders = [];
+
+function bindCharts() {
+  chartHiders = [];
+  for (const box of $$('[data-chart]')) {
+    const geo = charts.get(box.dataset.chart);
+    if (!geo) continue;
+    const svgEl = $('svg', box);
+    const tip = $('.tip', box);
+    const xhair = $('.xhair', box);
+    const hover = $('.dot.hover', box);
+    let cur = -1;
+
+    const show = (i) => {
+      const p = geo.pts[i];
+      if (!p) return;
+      cur = i;
+      if (geo.kind === 'line') {
+        xhair.setAttribute('x1', p.x);
+        xhair.setAttribute('x2', p.x);
+        xhair.setAttribute('visibility', 'visible');
+        hover.setAttribute('cx', p.x);
+        hover.setAttribute('cy', p.y);
+        hover.setAttribute('visibility', 'visible');
+      } else {
+        for (const b of $$('.bar', box)) b.classList.toggle('on', Number(b.dataset.i) === i);
+      }
+      const value = document.createElement('b');
+      value.textContent = p.value;
+      const label = document.createElement('span');
+      label.textContent = p.label;
+      tip.replaceChildren(value, label);
+      tip.hidden = false;
+      const r = svgEl.getBoundingClientRect();
+      const br = box.getBoundingClientRect();
+      const k = r.width / geo.W;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = `${clamp(p.x * k + (r.left - br.left), half, Math.max(half, br.width - half))}px`;
+      tip.style.top = `${Math.max(-6, p.y * k + (r.top - br.top) - tip.offsetHeight - 10)}px`;
+    };
+
+    const hide = () => {
+      cur = -1;
+      tip.hidden = true;
+      xhair?.setAttribute('visibility', 'hidden');
+      hover?.setAttribute('visibility', 'hidden');
+      for (const b of $$('.bar.on', box)) b.classList.remove('on');
+    };
+
+    // Не нужно попадать точно в точку — берём ближайшую по горизонтали.
+    const pick = (e) => {
+      const r = svgEl.getBoundingClientRect();
+      const x = ((e.clientX - r.left) / r.width) * geo.W;
+      let best = 0;
+      let dist = Infinity;
+      geo.pts.forEach((p, i) => {
+        const d = Math.abs(p.x - x);
+        if (d < dist) {
+          dist = d;
+          best = i;
+        }
+      });
+      show(best);
+    };
+
+    box.addEventListener('pointerdown', pick);
+    box.addEventListener('pointermove', pick);
+    box.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse') hide();
+    });
+    box.addEventListener('blur', hide);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const start = cur < 0 ? geo.pts.length - 1 : cur + (e.key === 'ArrowLeft' ? -1 : 1);
+        show(clamp(start, 0, geo.pts.length - 1));
+      } else if (e.key === 'Escape') {
+        hide();
+      }
+    });
+    chartHiders.push([box, hide]);
+  }
+}
+
+// =====================================================================
+// ОТРИСОВКА
+// =====================================================================
+const TABS = [
+  ['today', 'Сегодня', ICON.today],
+  ['timer', 'Таймер', ICON.timer],
+  ['food', 'Еда', ICON.food],
+  ['weight', 'Вес', ICON.weight],
+  ['plan', 'План', ICON.plan],
+];
+
+const VIEWS = { today: viewToday, timer: viewTimer, food: viewFood, weight: viewWeight, plan: viewPlan };
+
+function render() {
+  charts.clear();
+  const tabbar = $('#tabbar');
+  tabbar.hidden = !S.onboarded;
+  if (!S.onboarded) {
+    $('#view').innerHTML = viewOnboarding();
+    paintRestbar();
+    return;
+  }
+  $('#view').innerHTML = VIEWS[ui.tab]();
+  tabbar.innerHTML = `<div class="tabbar-in">${TABS.map(
+    ([id, label, ic]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></button>`,
+  ).join('')}</div>`;
+  paintRestbar();
+  paintTimers();
+  bindCharts();
+  for (const img of $$('img[data-photo]')) {
+    loadPhoto(img.dataset.photo).then((url) => {
+      if (url && img.isConnected) {
+        img.src = url;
+        img.hidden = false;
+      }
+    });
+  }
+}
+
+// =====================================================================
+// НАЖАТИЯ
+// =====================================================================
+function saveWeight(kg, date = dayKey()) {
+  const found = S.weights.find((w) => w.date === date);
+  if (found) found.kg = kg;
+  else {
+    S.weights.push({ date, kg });
+    S.weights.sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+  persist();
+}
+
+const A = {
+  tab(el) {
+    ui.tab = el.dataset.tab;
+    if (ui.tab === 'food') ui.foodDate = dayKey();
+    render();
+    scrollTo(0, 0);
+  },
+  settings() {
+    openSheet(settingsSheet());
+  },
+  'close-sheet'() {
+    closeSheet();
+  },
+  'hide-tip'() {
+    S.settings.hideInstallTip = true;
+    persist();
+    render();
+  },
+
+  // --- подходы ---
+  'set-step'(el) {
+    const ex = el.dataset.ex;
+    const input = $(`#set-${ex}`);
+    const v = clamp(Math.round(parseNum(input.value) ?? 0) + Number(el.dataset.d), 1, 500);
+    input.value = v;
+    ui.setSize[ex] = v;
+  },
+  'add-set'(el) {
+    const ex = el.dataset.ex;
+    const n = Math.round(parseNum($(`#set-${ex}`).value) ?? 0);
+    if (!(n >= 1 && n <= 500)) {
+      toast('Введи, сколько раз сделал за подход');
+      return;
+    }
+    const d = ensureToday();
+    const goal = S.plan[ex].level;
+    const before = sum(d[ex]);
+    d[ex].push(n);
+    d.goal[ex] = goal;
+    delete ui.setSize[ex];
+    persist();
+    if (before + n >= goal) {
+      // Норма закрыта — отдых перед следующим подходом уже не нужен.
+      if (before < goal) toast(`${EX[ex].name}: норма дня выполнена`);
+      T.rest = null;
+      saveTimers();
+      syncWakeLock();
+      render();
+    } else {
+      render();
+      startRest(S.settings.restSec);
+    }
+  },
+  'undo-set'(el) {
+    const sets = S.days[dayKey()]?.[el.dataset.ex];
+    if (!sets?.length) return;
+    sets.pop();
+    persist();
+    render();
+  },
+
+  // --- таймер ---
+  'timer-mode'(el) {
+    ui.timerMode = el.dataset.v;
+    render();
+  },
+  'rest-start'() {
+    startRest(S.settings.restSec);
+  },
+  'rest-pause'() {
+    const r = T.rest;
+    if (!r?.running) return;
+    T.rest = { running: false, dur: r.dur, left: Math.max(0, r.endAt - Date.now()) };
+    timersChanged();
+  },
+  'rest-resume'() {
+    const r = T.rest;
+    if (!r || r.running || r.left == null) return;
+    T.rest = { running: true, dur: r.dur, endAt: Date.now() + r.left };
+    timersChanged();
+  },
+  'rest-reset'() {
+    T.rest = null;
+    timersChanged();
+  },
+  'rest-add'() {
+    const r = T.rest;
+    if (!r?.running) return;
+    r.endAt += 15000;
+    r.dur += 15000;
+    saveTimers();
+    paintTimers();
+  },
+  'rest-preset'(el) {
+    S.settings.restSec = Number(el.dataset.v);
+    persist();
+    T.rest = null;
+    timersChanged();
+  },
+  'sw-toggle'() {
+    const now = Date.now();
+    if (T.sw.running) T.sw = { running: false, startAt: 0, acc: swElapsed(now) };
+    else T.sw = { running: true, startAt: now, acc: T.sw.acc };
+    timersChanged();
+  },
+  'sw-reset'() {
+    T.sw = { running: false, startAt: 0, acc: 0 };
+    timersChanged();
+  },
+
+  // --- еда ---
+  'food-day'(el) {
+    const next = addDays(ui.foodDate, Number(el.dataset.d));
+    if (next > dayKey()) return;
+    ui.foodDate = next;
+    render();
+  },
+  'add-meal'() {
+    openMealSheet();
+  },
+  'edit-meal'(el) {
+    openMealSheet(el.dataset.id);
+  },
+  'pick-photo'() {
+    $('#photo-input').click();
+  },
+  'ai-run'() {
+    runEstimate();
+  },
+  async 'del-meal'() {
+    const id = ui.meal?.id;
+    const m = S.meals.find((x) => x.id === id);
+    if (!m || !(await ask(`Удалить запись «${m.name}»?`, 'Удалить'))) return;
+    S.meals = S.meals.filter((x) => x.id !== id);
+    persist();
+    if (m.photoId) {
+      photoCache.delete(m.photoId);
+      delPhoto(m.photoId).catch(() => {});
+    }
+    closeSheet();
+    render();
+  },
+
+  // --- вес ---
+  'weight-sheet'() {
+    openSheet(weightSheet());
+  },
+  'w-range'(el) {
+    ui.weightRange = Number(el.dataset.v);
+    render();
+  },
+  async 'del-weight'(el) {
+    const date = el.dataset.date;
+    if (!(await ask(`Удалить запись веса за ${fmtDay(date)}?`, 'Удалить'))) return;
+    S.weights = S.weights.filter((w) => w.date !== date);
+    persist();
+    render();
+  },
+
+  // --- план ---
+  level(el) {
+    const ex = el.dataset.ex;
+    const dir = Number(el.dataset.dir);
+    const e = S.plan[ex];
+    const next = clamp(e.level + dir * PACE[S.plan.pace][ex], 1, S.targets[ex]);
+    if (next === e.level) {
+      toast(dir > 0 ? 'Это уже полная цель' : 'Меньше уже некуда');
+      return;
+    }
+    e.level = next;
+    normalizePlan();
+    persist();
+    render();
+    toast(`${EX[ex].name}: теперь ${next} в день`);
+  },
+  pace(el) {
+    S.plan.pace = el.dataset.v;
+    persist();
+    render();
+  },
+
+  // --- копия данных ---
+  async export() {
+    const copy = JSON.parse(JSON.stringify(S));
+    copy.settings.apiKey = ''; // ключ в файл не кладём
+    const json = JSON.stringify({ app: 'fittrack', exportedAt: new Date().toISOString(), state: copy }, null, 1);
+    const name = `fitness-kopiya-${dayKey()}.json`;
+    const file = new File([json], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Копия данных фитнес-трекера' });
+        return;
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    toast('Копия сохранена в загрузки');
+  },
+  import() {
+    $('#import-input').click();
+  },
+};
+
+async function onImportPicked(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  let state;
+  try {
+    const data = JSON.parse(await file.text());
+    state = data?.app === 'fittrack' ? data.state : null;
+    if (!state || typeof state.days !== 'object' || !Array.isArray(state.weights)) throw new Error('не тот файл');
+  } catch {
+    toast('Это не файл копии фитнес-трекера');
+    return;
+  }
+  if (!(await ask('Заменить текущие записи данными из копии?', 'Заменить'))) return;
+  const key = S.settings.apiKey;
+  S = hydrate(state);
+  S.settings.apiKey = key;
+  if (S.onboarded) {
+    normalizePlan();
+    rollPlan(S, dayKey());
+  }
+  persist();
+  closeSheet();
+  render();
+  toast('Данные загружены');
+}
+
+// ---------- настройки: сохраняются сразу при изменении поля ----------
+const getPath = (path) => path.reduce((o, k) => o?.[k], S);
+
+function applySetting(el) {
+  const path = el.dataset.set.split('.');
+  const type = el.dataset.type || 'str';
+  let v;
+  if (type === 'bool') {
+    v = el.checked;
+  } else if (type === 'int' || type === 'float') {
+    v = parseNum(el.value);
+    if (v != null && type === 'int') v = Math.round(v);
+    const min = Number(el.dataset.min);
+    const max = Number(el.dataset.max);
+    if (v == null || v < min || v > max) {
+      toast(`Нужно число от ${min} до ${max}`);
+      el.value = getPath(path) ?? '';
+      return;
+    }
+  } else {
+    v = el.value.trim();
+  }
+  path.slice(0, -1).reduce((o, k) => o[k], S)[path.at(-1)] = v;
+  normalizePlan();
+  persist();
+  // Норма могла подрезаться под цель — показываем в полях то, что сохранилось на самом деле.
+  for (const input of $$('#sheet-root input[data-set]')) {
+    if (input.type !== 'radio' && input.type !== 'checkbox' && input !== document.activeElement) {
+      input.value = getPath(input.dataset.set.split('.')) ?? '';
+    }
+  }
+  render();
+}
+
+// ---------- формы ----------
+const FORMS = {
+  onboarding(fd) {
+    const sex = fd.get('sex');
+    const age = intOrNull(fd.get('age'));
+    const height = intOrNull(fd.get('height'));
+    const kg = parseNum(fd.get('kg'));
+    const pushups = intOrNull(fd.get('pushups'));
+    const abs = intOrNull(fd.get('abs'));
+    if (!sex) return toast('Выбери пол — от него зависит расчёт калорий');
+    if (!(age >= 10 && age <= 100)) return toast('Укажи возраст — от 10 до 100 лет');
+    if (!(height >= 120 && height <= 230)) return toast('Укажи рост в сантиметрах, например 178');
+    if (!(kg >= 30 && kg <= 300)) return toast('Укажи вес в килограммах, например 82,4');
+    if (!(pushups >= 1 && pushups <= 500) || !(abs >= 1 && abs <= 500)) {
+      return toast('Укажи, сколько получается сейчас — хотя бы 1');
+    }
+    const today = dayKey();
+    S.profile = { sex, age, height, activity: parseNum(fd.get('activity')) || 1.375, goal: fd.get('goal') || 'keep' };
+    S.plan.pushups = { level: Math.min(pushups, S.targets.pushups), weekStart: today };
+    S.plan.abs = { level: Math.min(abs, S.targets.abs), weekStart: today };
+    S.onboarded = true;
+    saveWeight(Math.round(kg * 10) / 10, today);
+    navigator.storage?.persist?.().catch(() => {});
+    ui.tab = 'today';
+    render();
+    scrollTo(0, 0);
+  },
+
+  weight(fd) {
+    const v = parseNum(fd.get('kg'));
+    if (!(v >= 30 && v <= 300)) return toast('Введи вес в килограммах, например 82,4');
+    saveWeight(Math.round(v * 10) / 10);
+    closeSheet();
+    render();
+    const n = norm();
+    toast(n ? `Вес записан. Норма: ${num(n.target)} ккал в день` : 'Вес записан');
+  },
+
+  async meal(fd) {
+    const ctx = ui.meal;
+    if (!ctx) return;
+    const kcal = intOrNull(fd.get('kcal'));
+    if (kcal == null || kcal > 10000) return toast('Введи калории числом');
+    let m = ctx.id ? S.meals.find((x) => x.id === ctx.id) : null;
+    if (!m) {
+      const now = new Date();
+      m = { id: uid(), date: ctx.date, time: `${pad(now.getHours())}:${pad(now.getMinutes())}`, photoId: null };
+      S.meals.push(m);
+    }
+    m.name = String(fd.get('name') || '').trim() || 'Еда';
+    m.kcal = kcal;
+    m.protein = intOrNull(fd.get('protein'));
+    m.fat = intOrNull(fd.get('fat'));
+    m.carbs = intOrNull(fd.get('carbs'));
+    let photoLost = false;
+    if (ctx.photoDirty && ctx.photo) {
+      const pid = m.photoId || uid();
+      try {
+        await putPhoto(pid, ctx.photo);
+        m.photoId = pid;
+        photoCache.set(pid, ctx.photo);
+      } catch {
+        photoLost = true;
+      }
+    }
+    persist();
+    closeSheet();
+    render();
+    toast(photoLost ? 'Записано, но фото сохранить не удалось' : 'Записано');
+  },
+};
+
+// ---------- подключаем обработчики ----------
+document.addEventListener('click', (e) => {
+  unlockAudio();
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  A[el.dataset.act]?.(el, e);
+});
+
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-form]');
+  if (!form) return;
+  e.preventDefault();
+  FORMS[form.dataset.form]?.(new FormData(form), form);
+});
+
+document.addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.id === 'photo-input') onPhotoPicked(el);
+  else if (el.id === 'import-input') onImportPicked(el);
+  else if (el.dataset.set) applySetting(el);
+  else if (el.dataset.change === 'set-size') {
+    const v = intOrNull(el.value);
+    if (v) ui.setSize[el.dataset.ex] = clamp(v, 1, 500);
+  }
+});
+
+// Нажатие мимо графика прячет его подсказку.
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    for (const [box, hide] of chartHiders) if (!box.contains(e.target)) hide();
+  },
+  true,
+);
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    tick();
+    syncWakeLock();
+  }
+});
+
+// ---------- запуск ----------
+if (S.onboarded) {
+  // Сначала закрываем прошедшие недели, потом подгоняем сегодняшнюю норму под итог.
+  const rolled = rollPlan(S, dayKey());
+  normalizePlan();
+  if (rolled) persist();
+}
+render();
+setInterval(tick, 200);
+syncWakeLock();
+
+// Служебный файл sw.js держит копию приложения на телефоне, чтобы оно открывалось без интернета.
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
