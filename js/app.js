@@ -219,6 +219,39 @@ function eatStat(can, eaten, cls = 'stat', k = dayKey()) {
     <p class="${cls}">${num(left)}<small>ккал</small></p>`;
 }
 
+// Две крупные цифры вверху главного экрана: сколько съел и сколько потратил за день.
+// «Потратил» — весь расход: покой и обычные дела (по формуле, за весь день)
+// плюс активные калории из «Фитнеса».
+function balanceCard(k, eaten) {
+  const n = norm();
+  const active = actOn(k)?.kcal ?? 0;
+  const spent = n ? n.base + active : active;
+  const diff = spent - eaten;
+  let note = '';
+  if (n && eaten) {
+    note = diff >= 0
+      ? `${k === dayKey() ? 'Пока ты' : 'Ты был'} в минусе на ${num(diff)} ккал — за счёт этого и уходит вес.`
+      : `Ты в плюсе на ${num(-diff)} ккал — съедено больше, чем потрачено.`;
+  }
+  return `
+    <section class="card balance">
+      <div class="balance-row">
+        <div>
+          <p class="muted">Съел</p>
+          <p class="big" style="--c:var(--c-food)">${num(eaten)}<small>ккал</small></p>
+        </div>
+        <div>
+          <p class="muted">Потратил</p>
+          <p class="big" style="--c:var(--c-move)">${num(spent)}<small>ккал</small></p>
+        </div>
+      </div>
+      <p class="muted small">${n
+        ? `Потратил = покой и обычные дела ${num(n.base)} + активность ${num(active)}${actOn(k)?.kcal == null ? ' (не записана)' : ''}.`
+        : 'Запиши вес и данные о себе — и здесь появится весь расход за день.'}</p>
+      ${note ? `<p class="small" style="margin-top:4px">${note}</p>` : ''}
+    </section>`;
+}
+
 // Итог дня для календаря: 'ok' — съедено не больше нормы, 'over' — перебор, null — еда не записана.
 function foodStatus(k) {
   const eaten = sum(mealsOn(k).map((m) => m.kcal));
@@ -494,6 +527,7 @@ function viewToday() {
       : `<p class="past-note">Это прошлый день — всё, что запишешь, попадёт в него.
            <button class="link" data-act="view-day" data-v="${today}">Вернуться к сегодня</button></p>`}
     ${isToday ? installTip() : ''}
+    ${balanceCard(k, eaten)}
     ${EXS.map((ex) => exCard(ex, d, k)).join('')}
     <section class="card">
       <div class="row between">

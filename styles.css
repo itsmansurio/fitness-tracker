@@ -1671,3 +1671,41 @@ body.locked #toast {
 .top .row.gap {
   flex: none;
 }
+
+/* ---------- съел / потратил — крупно вверху главного экрана ---------- */
+.balance-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.balance-row > div {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+}
+
+.balance-row > div:first-child {
+  border-left-color: var(--c-food);
+}
+
+.balance-row > div:last-child {
+  border-left-color: var(--c-move);
+}
+
+.big {
+  margin-top: 2px;
+  font-size: 40px;
+  line-height: 1.05;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+}
+
+.big small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
