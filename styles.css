@@ -149,6 +149,9 @@ select {
 }
 
 button {
+  /* На iPhone у кнопок есть свои отступы по краям — убираем, иначе всё съезжает */
+  padding: 0;
+  margin: 0;
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
@@ -284,6 +287,8 @@ button {
   place-items: center;
   width: 44px;
   height: 44px;
+  padding: 0;
+  line-height: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--surface);
@@ -1536,9 +1541,11 @@ body.locked #toast {
 }
 
 /* ---------- вода: кружок = бутылка 250 мл ---------- */
+/* Всегда 8 кружков в строке: на узком экране они просто становятся меньше,
+   за край не вылезают. Если цель больше 8 — остальные идут второй строкой. */
 .drops {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 6px;
   margin: 12px 0 8px;
 }
@@ -1546,7 +1553,10 @@ body.locked #toast {
 .drop {
   aspect-ratio: 1;
   width: 100%;
-  min-height: 32px;
+  max-width: 40px;
+  min-width: 0;
+  padding: 0;
+  justify-self: center;
   border: 2px solid var(--c);
   border-radius: 50%;
   background: none;
@@ -1708,4 +1718,32 @@ body.locked #toast {
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0;
+}
+
+/* Узкие экраны (iPhone SE и подобные): чуть ужимаем, чтобы ничего не обрезалось */
+.ex-controls .btn {
+  min-width: 0;
+  padding: 0 12px;
+  white-space: normal;
+  line-height: 1.15;
+  text-align: center;
+}
+
+@media (max-width: 360px) {
+  .stepper button {
+    width: 36px;
+  }
+
+  .stepper input {
+    width: 40px;
+  }
+
+  .big {
+    font-size: 34px;
+  }
+
+  .meter-cap {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
 }
