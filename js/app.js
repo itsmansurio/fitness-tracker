@@ -1327,18 +1327,24 @@ function mealSheet(m) {
   return `
     ${sheetHead(m ? 'Изменить запись' : 'Новая еда')}
     <form data-form="meal" novalidate>
-      <div class="photo-box" id="meal-photo">${photoBox(null)}</div>
-      <p class="ai-status" id="ai-status" hidden></p>
-      ${hasKey ? '' : '<p class="muted small" style="margin-top:8px">Чтобы калории считались по фото или описанию сами, добавь ключ в «Настройки» → «Калории по фото». Пока их можно ввести вручную.</p>'}
       ${recent.length ? `
-        <div class="field">
+        <div class="field" style="margin-top:4px">
           <span>Недавнее — нажми, чтобы подставить</span>
           <div class="recent">
             ${recent.map((r) => `<button type="button" class="chip-btn" data-act="meal-recent" data-id="${r.id}"><span>${esc(r.name)}</span> · ${num(r.kcal)}</button>`).join('')}
           </div>
         </div>` : ''}
-      <label class="field"><span>Что это</span><input name="name" maxlength="80" autocomplete="off" placeholder="Например: гречка с курицей, 300 г" value="${val(m?.name)}"></label>
-      ${hasKey ? '<button type="button" class="link" style="padding-top:8px" data-act="ai-text">Посчитать калории по этому описанию</button>' : ''}
+      <label class="field"><span>Что съел</span>
+        <div class="name-row">
+          <input name="name" maxlength="80" autocomplete="off" enterkeyhint="go" placeholder="Например: блины" value="${val(m?.name)}">
+          <button type="button" class="btn primary" data-act="ai-text">Посчитать</button>
+        </div>
+      </label>
+      <p class="muted small" style="margin-top:6px">${hasKey
+        ? 'Напиши название и нажми «Посчитать» — калории и вес обычной порции подставятся сами. Можно уточнить: «блины, 3 шт» или «гречка 200 г».'
+        : 'Чтобы калории считались сами по названию или фото, добавь ключ в «Настройки» → «Калории по фото». Пока их можно ввести вручную.'}</p>
+      <p class="ai-status" id="ai-status" hidden></p>
+      <div class="photo-box" id="meal-photo" style="margin-top:12px">${photoBox(null)}</div>
       <label class="field"><span>Калории, ккал</span><input name="kcal" inputmode="numeric" enterkeyhint="done" autocomplete="off" placeholder="0" value="${val(m?.kcal)}"></label>
       <div class="grid3">
         <label class="field"><span>Белки, г</span><input name="protein" inputmode="numeric" autocomplete="off" value="${val(m?.protein)}"></label>
@@ -1981,6 +1987,10 @@ const A = {
     runEstimate();
   },
   'ai-text'() {
+    if (!S.settings.apiKey) {
+      toast('Нужен ключ: «Настройки» → «Калории по фото». Пока калории можно ввести вручную');
+      return;
+    }
     runEstimate(true);
   },
   'meal-recent'(el) {
@@ -2226,6 +2236,8 @@ const FORMS = {
     const ctx = ui.meal;
     if (!ctx) return;
     const kcal = intOrNull(fd.get('kcal'));
+    // Нажал «Готово» на клавиатуре сразу после названия — считаем калории, а не сохраняем.
+    if (kcal == null && String(fd.get('name') || '').trim() && S.settings.apiKey) return runEstimate(true);
     if (kcal == null || kcal > 10000) return toast('Введи калории числом');
     let m = ctx.id ? S.meals.find((x) => x.id === ctx.id) : null;
     if (!m) {

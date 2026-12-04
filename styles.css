@@ -1747,3 +1747,24 @@ body.locked #toast {
     gap: 2px 12px;
   }
 }
+
+/* Название еды и кнопка «Посчитать» в одной строке */
+.name-row {
+  display: flex;
+  gap: 8px;
+}
+
+.name-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.name-row .btn {
+  flex: none;
+  padding: 0 14px;
+}
+
+/* Кнопка фото — пониже, раз главный способ теперь название */
+.photo-btn {
+  min-height: 96px;
+}
