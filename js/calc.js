@@ -259,7 +259,13 @@ export function parseHealthText(text) {
   if (steps == null && kcal == null) {
     // Вариант команды без действия «Текст»: в буфере просто два числа —
     // сначала шаги, потом калории (каждое на своей строке).
-    const parts = t.trim().split(/\s*[\n\r;]+\s*/);
+    let parts = t.trim().split(/\s*[\n\r;]+\s*/);
+    // Если всё в одну строку через пробел («9036 412,842») — делим по пробелу,
+    // но только когда получается ровно два числа.
+    if (parts.length === 1) {
+      const words = parts[0].split(/\s+/);
+      if (words.length === 2) parts = words;
+    }
     const nums = parts.map((x) => (/^\d[\d ]*(?:[.,]\d+)?$/.test(x) ? parseFloat(x.replace(/\s/g, '').replace(',', '.')) : NaN));
     if (nums.length !== 2 || nums.some((v) => !Number.isFinite(v))) return null;
     const [s2, k2] = nums.map((v) => Math.round(v));
