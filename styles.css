@@ -1830,3 +1830,92 @@ body.locked #toast {
 .rules.small {
   font-size: 14px;
 }
+
+/* ---------- план еды на день ---------- */
+.slots {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.slot {
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  padding: 8px 4px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  text-align: center;
+}
+
+.slot span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.slot b {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.slot small svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.6;
+}
+
+.slot.done small {
+  color: var(--good-text);
+  font-weight: 600;
+}
+
+.slot.next {
+  border-color: var(--c-food);
+}
+
+.meal-hint {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 10px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.meal-hint.warn {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.meal-hint svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--warn);
+}
+
+.seg button {
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1.15;
+}
+
+.field input[type='time'] {
+  text-align: left;
+}
+
+.slot.missed {
+  opacity: 0.55;
+}

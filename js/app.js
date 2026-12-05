@@ -19,6 +19,9 @@ function patchState(st) {
   st.activity ||= {};
   st.water ||= {};
   st.targets.water ??= 8;
+  if (!st.settings.mealPlan?.preset || !Array.isArray(st.settings.mealPlan.times)) {
+    st.settings.mealPlan = { preset: 'two', times: ['13:00', '16:30', '19:30'] };
+  }
   st.targets.move ??= 300;
   st.targets.steps ??= 7000;
   if (!('goalKg' in st.profile)) st.profile.goalKg = null;
@@ -26,7 +29,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '5 декабря, 18:10';
+const APP_VERSION = '5 декабря, 23:40';
 
 let S = patchState(load());
 
@@ -253,6 +256,79 @@ function balanceCard(k, eaten) {
         : 'Запиши вес и данные о себе — и здесь появится весь расход за день.'}</p>
       ${note ? `<p class="small" style="margin-top:4px">${note}</p>` : ''}
     </section>`;
+}
+
+// ---------- режим еды ----------
+// Наборы приёмов пищи: название, время по умолчанию и доля дневной нормы в процентах.
+const MEAL_PRESETS = {
+  two: { label: 'Обед и ужин', slots: [['Обед', '13:00', 40], ['Перекус', '16:30', 20], ['Ужин', '19:30', 40]] },
+  three: { label: '3 раза', slots: [['Завтрак', '09:00', 30], ['Обед', '13:30', 40], ['Ужин', '19:00', 30]] },
+  four: { label: '3 раза + перекус', slots: [['Завтрак', '09:00', 25], ['Обед', '13:30', 35], ['Перекус', '16:30', 15], ['Ужин', '19:30', 25]] },
+};
+
+const toMin = (t) => {
+  const [h, m] = String(t || '0:0').split(':').map(Number);
+  return (h || 0) * 60 + (m || 0);
+};
+
+// Приёмы пищи на сегодня с учётом времени, которое человек поменял в настройках.
+function mealSlots() {
+  const plan = S.settings.mealPlan;
+  const preset = MEAL_PRESETS[plan.preset] || MEAL_PRESETS.two;
+  return preset.slots.map(([name, time, share], i) => ({ name, time: plan.times[i] || time, share }));
+}
+
+// План еды на сегодня: какие приёмы уже были и что дальше, чтобы не было долгого голода.
+function mealPlanBlock(can) {
+  const slots = mealSlots();
+  const meals = mealsOn(dayKey());
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+
+  // Каждую запись еды относим к ближайшему по времени приёму — но только если она
+  // не дальше 2,5 часа от него. Ночная еда в 00:10 обедом не считается.
+  const done = new Set();
+  for (const m of meals) {
+    let best = 0;
+    slots.forEach((s, i) => {
+      if (Math.abs(toMin(s.time) - toMin(m.time)) < Math.abs(toMin(slots[best].time) - toMin(m.time))) best = i;
+    });
+    if (Math.abs(toMin(slots[best].time) - toMin(m.time)) <= 150) done.add(best);
+  }
+  const missed = (i) => !done.has(i) && toMin(slots[i].time) < nowMin - 90;
+  const portion = (s) => Math.round((can * s.share) / 100 / 10) * 10;
+  const next = slots.findIndex((s, i) => !done.has(i) && toMin(s.time) >= nowMin - 60);
+
+  // Подсказка: долго без еды — предупреждаем, иначе говорим, что дальше.
+  let hint = '';
+  let warn = false;
+  const last = meals.length ? Math.max(...meals.map((m) => toMin(m.time))) : null;
+  if (last == null && slots.length && nowMin >= toMin(slots[0].time) + 60) {
+    hint = `Ты ещё не ел сегодня. Поешь сейчас — ${slots[0].name.toLowerCase()}, около ${num(portion(slots[0]))} ккал. Долгий голод днём — это срыв вечером.`;
+    warn = true;
+  } else if (last != null && nowMin - last >= 300 && nowMin < 22 * 60) {
+    const h = Math.floor((nowMin - last) / 60);
+    const gap = `Без еды уже ${h} ${plural(h, ['час', 'часа', 'часов'])}`;
+    const soon = next >= 0 && toMin(slots[next].time) - nowMin <= 90 ? slots[next] : null;
+    hint = soon
+      ? `${gap}. ${cap(soon.name)} в ${soon.time} — не пропускай и не откладывай, около ${num(portion(soon))} ккал.`
+      : `${gap} — перекуси сейчас, иначе к вечеру будет сильный голод.`;
+    warn = true;
+  } else if (next >= 0) {
+    const s = slots[next];
+    hint = `Дальше: ${s.name.toLowerCase()} в ${s.time}, около ${num(portion(s))} ккал.`;
+  }
+
+  return `
+    <div class="slots" style="grid-template-columns:repeat(${slots.length},1fr)">
+      ${slots.map((s, i) => `
+        <div class="slot ${done.has(i) ? 'done' : ''} ${missed(i) ? 'missed' : ''} ${i === next ? 'next' : ''}">
+          <span>${esc(s.name)}</span>
+          <b>${esc(s.time)}</b>
+          <small>${done.has(i) ? `${ICON.check}съел` : missed(i) ? 'пропустил' : `~${num(portion(s))}`}</small>
+        </div>`).join('')}
+    </div>
+    ${hint ? `<p class="meal-hint ${warn ? 'warn' : ''}">${warn ? ICON.alert : ''}${esc(hint)}</p>` : ''}`;
 }
 
 // Итог дня для календаря: 'ok' — съедено не больше нормы, 'over' — перебор, null — еда не записана.
@@ -559,7 +635,7 @@ function viewToday() {
         <button class="btn small" data-act="add-meal">Добавить еду</button>
       </div>
       ${can != null
-        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}`
+        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}${isToday ? mealPlanBlock(can) : ''}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
     ${waterCard(k)}
@@ -1324,6 +1400,18 @@ function settingsSheet() {
     </div>
     ${numField('Вода: бутылок по 250 мл в день (0 — скрыть)', 'targets.water', S.targets.water, 0, 16)}
 
+    <h3>Время еды</h3>
+    <p class="muted">Чтобы между едой не было долгого голода. На главном экране будет план на день и подсказка, когда пора поесть.</p>
+    <div class="seg" style="margin-top:10px">
+      ${Object.entries(MEAL_PRESETS).map(([id, pr]) => `<button type="button" class="${id === S.settings.mealPlan.preset ? 'on' : ''}" data-act="meal-preset" data-v="${id}">${pr.label}</button>`).join('')}
+    </div>
+    <div class="grid${mealSlots().length > 3 ? '2' : '3'}">
+      ${mealSlots().map((sl, i) => `
+        <label class="field"><span>${esc(sl.name)} — ${sl.share}%</span>
+          <input type="time" value="${esc(sl.time)}" data-set="settings.mealPlan.times.${i}" data-type="str">
+        </label>`).join('')}
+    </div>
+
     <h3>Тренировки</h3>
     <div class="grid2">
       ${numField('Цель: отжимания', 'targets.pushups', S.targets.pushups, 1, 500)}
@@ -1912,6 +2000,17 @@ const A = {
     const goal = S.targets.water;
     if (cur < goal && next >= goal) toast('Норма воды на сегодня выполнена');
   },
+  'meal-preset'(el) {
+    const pr = MEAL_PRESETS[el.dataset.v];
+    if (!pr) return;
+    S.settings.mealPlan = { preset: el.dataset.v, times: pr.slots.map((s) => s[1]) };
+    persist();
+    const sheet = $('.sheet');
+    const top = sheet?.scrollTop ?? 0;
+    openSheet(settingsSheet());
+    if ($('.sheet')) $('.sheet').scrollTop = top;
+    render();
+  },
   'backup-later'() {
     S.settings.backupSnooze = addDays(dayKey(), 7);
     persist();
@@ -2412,6 +2511,11 @@ document.addEventListener('input', (e) => {
 document.addEventListener('focusin', (e) => {
   const el = e.target;
   if (el.matches?.('.stepper input')) setTimeout(() => el.select(), 0);
+});
+
+// Вернулся в приложение — обновляем главный экран, чтобы подсказка про еду была по текущему времени.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S.onboarded && ui.tab === 'today' && !$('.sheet')) render();
 });
 
 // Если приложение долго было свёрнуто, а на главном экране остался открыт прошлый

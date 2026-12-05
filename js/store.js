@@ -58,6 +58,8 @@ export function defaults() {
       hideInstallTip: false,
       lastExport: null, // день, когда последний раз сохраняли копию данных
       backupSnooze: null, // до какого дня не напоминать про копию
+      // Режим еды: какой набор приёмов и в какое время (см. MEAL_PRESETS в app.js).
+      mealPlan: { preset: 'two', times: ['13:00', '16:30', '19:30'] },
     },
   };
 }
