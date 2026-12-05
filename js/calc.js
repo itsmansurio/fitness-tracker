@@ -256,7 +256,19 @@ export function parseHealthText(text) {
   };
   const steps = numAfter(/(?:шаг\S*|steps?)\s*[:=]?\s*(\d{1,3}(?: \d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)/i);
   const kcal = numAfter(/(?:ккал|kcal|калори\S*|энерги\S*)\s*[:=]?\s*(\d{1,3}(?: \d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)/i);
-  if (steps == null && kcal == null) return null;
+  if (steps == null && kcal == null) {
+    // Вариант команды без действия «Текст»: в буфере просто два числа —
+    // сначала шаги, потом калории (каждое на своей строке).
+    const parts = t.trim().split(/\s*[\n\r;]+\s*/);
+    const nums = parts.map((x) => (/^\d[\d ]*(?:[.,]\d+)?$/.test(x) ? parseFloat(x.replace(/\s/g, '').replace(',', '.')) : NaN));
+    if (nums.length !== 2 || nums.some((v) => !Number.isFinite(v))) return null;
+    const [s2, k2] = nums.map((v) => Math.round(v));
+    return {
+      steps: s2 <= 200000 ? s2 : null,
+      kcal: k2 <= 10000 ? k2 : null,
+      date: null,
+    };
+  }
   let date = null;
   const d = /(\d{1,2})\.(\d{1,2})\.(\d{2,4})/.exec(t);
   if (d) {
