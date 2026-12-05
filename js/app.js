@@ -25,6 +25,9 @@ function patchState(st) {
   return st;
 }
 
+// Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
+const APP_VERSION = '5 декабря, 18:10';
+
 let S = patchState(load());
 
 // То, что относится к экрану, а не к данным: открытая вкладка, выбранный день и т.п.
@@ -1348,7 +1351,8 @@ function settingsSheet() {
     <h3>Данные</h3>
     <p class="muted">Все записи хранятся только на этом устройстве. Сохраняй копию время от времени — тогда их можно будет вернуть на новом телефоне. Фотографии и ключ в копию не попадают.</p>
     <button class="btn block" data-act="export">Сохранить копию данных</button>
-    <button class="btn block" data-act="import">Загрузить из копии</button>`;
+    <button class="btn block" data-act="import">Загрузить из копии</button>
+    <p class="muted small center" style="margin-top:16px">Версия приложения: ${APP_VERSION}</p>`;
 }
 
 // ---------- окно «Еда» ----------
@@ -1833,7 +1837,11 @@ function saveWeight(kg, date = dayKey()) {
 function applyHealth(text) {
   const r = parseHealthText(text);
   if (!r) {
-    toast('В буфере нет цифр из «Здоровья». Сначала запусти команду «В фитнес»');
+    // Показываем, что именно лежит в буфере, — так сразу видно, в чём дело.
+    const seen = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    toast(seen
+      ? `Не понял текст из буфера: «${seen}». Запусти команду «В фитнес» ещё раз`
+      : 'Буфер пустой. Сначала запусти команду «В фитнес»');
     return false;
   }
   const today = dayKey();

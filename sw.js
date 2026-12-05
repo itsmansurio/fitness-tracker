@@ -50,8 +50,9 @@ async function networkFirst(request) {
     }
     return response;
   });
-  // Сеть не ответила за 3,5 секунды — не заставляем ждать, показываем копию.
-  const slow = new Promise((resolve) => setTimeout(resolve, 3500, null));
+  // Сеть не ответила за 6 секунд — не заставляем ждать, показываем копию.
+  // (6, а не меньше: на мобильном интернете свежие файлы часто идут дольше 3 секунд.)
+  const slow = new Promise((resolve) => setTimeout(resolve, 6000, null));
   try {
     const first = await Promise.race([network, slow]);
     if (first) return first;
