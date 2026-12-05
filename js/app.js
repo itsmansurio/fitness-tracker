@@ -9,7 +9,7 @@ import {
 import {
   EXS, EX, PACE, NEED_DAYS, GOALS,
   sum, clamp, plural, splitSets, ladder, calcCalories, rollPlan, niceScale,
-  levelOn, reevalWeek, weightTrend, weightPace,
+  levelOn, reevalWeek, weightTrend, weightPace, parseHealthText,
 } from './calc.js';
 import { estimateMeal, MODELS } from './ai.js';
 
@@ -394,7 +394,10 @@ function activityCard(k) {
     <section class="card">
       <div class="row between">
         <h2>Активность</h2>
-        <button class="btn small" data-act="activity-sheet">Записать</button>
+        <div class="row gap">
+          <button class="btn small" data-act="health-paste">Из «Здоровья»</button>
+          <button class="btn small" data-act="activity-sheet">Вручную</button>
+        </div>
       </div>
       ${head}
       ${move ? actMeter(kcal, move, 'ккал потрачено', 'Активные калории') : ''}
@@ -1222,6 +1225,22 @@ function recentMeals(limit = 6) {
   return out;
 }
 
+// Инструкция: как один раз собрать команду «В фитнес» в приложении «Команды» на iPhone.
+const HEALTH_HELP = `
+  <details class="tbl">
+    <summary>Как настроить команду «В фитнес» (один раз)</summary>
+    <ol class="rules small">
+      <li>Открой приложение «Команды» → «+». Назови команду «В фитнес».</li>
+      <li>Добавь действие «Найти образцы Здоровья». Тип — «Шаги», добавь фильтр «Дата начала» — «сегодня».</li>
+      <li>Добавь «Вычислить статистику» → «Сумма».</li>
+      <li>Повтори шаги 2–3, но тип — «Активная энергия».</li>
+      <li>Добавь действие «Текст» и напиши: <b>шаги:</b> [первая «Статистика»] <b>ккал:</b> [вторая «Статистика»] <b>дата:</b> [«Текущая дата»]. Синие значения вставляются из строки над клавиатурой. У даты выбери формат «Короткий», время — «Нет».</li>
+      <li>Добавь «Скопировать в буфер обмена».</li>
+      <li>Запусти команду один раз и разреши доступ к «Здоровью».</li>
+    </ol>
+    <p class="muted small" style="margin-top:6px">Дальше так: запустил команду (с экрана «Домой» или из виджета) → открыл приложение → «Из «Здоровья»» → «Вставить». Шаги и калории запишутся сами.</p>
+  </details>`;
+
 // Окно записи шагов и активных калорий за выбранный день.
 function activitySheet() {
   const today = dayKey();
@@ -1250,6 +1269,13 @@ function activitySheet() {
           <button type="button" class="${k === yesterday ? 'on' : ''}" data-act="act-day" data-v="${yesterday}">Вчера</button>
         </div>`
       : `<p class="muted">Запись за ${esc(fmtDay(k))}.</p>`}
+    <button type="button" class="btn primary block" data-act="health-paste">Вставить из «Здоровья»</button>
+    <details class="tbl">
+      <summary>Не вставляется? Вставь текст сюда</summary>
+      <textarea class="paste-box" rows="2" placeholder="Нажми и держи → «Вставить»" data-health-box></textarea>
+    </details>
+    ${HEALTH_HELP}
+    <h3>Или вручную</h3>
     <form data-form="activity" novalidate>
       <div class="grid2">
         <label class="field"><span>Шаги за день</span><input name="steps" inputmode="numeric" enterkeyhint="done" autocomplete="off" placeholder="Например: 6500" value="${a.steps ?? ''}"></label>
@@ -1803,6 +1829,28 @@ function saveWeight(kg, date = dayKey()) {
   persist();
 }
 
+// Записываем цифры из «Здоровья». Если в тексте есть дата — пишем в тот день.
+function applyHealth(text) {
+  const r = parseHealthText(text);
+  if (!r) {
+    toast('В буфере нет цифр из «Здоровья». Сначала запусти команду «В фитнес»');
+    return false;
+  }
+  const today = dayKey();
+  const fallback = $('.sheet') ? ui.actDate : ui.tab === 'today' ? ui.viewDay : today;
+  const k = r.date && r.date <= today ? r.date : fallback;
+  const old = S.activity[k] || {};
+  S.activity[k] = { steps: r.steps ?? old.steps ?? null, kcal: r.kcal ?? old.kcal ?? null };
+  persist();
+  closeSheet();
+  render();
+  const bits = [];
+  if (r.steps != null) bits.push(`${num(r.steps)} шагов`);
+  if (r.kcal != null) bits.push(`${num(r.kcal)} ккал`);
+  toast(`${k === today ? 'Записано' : `Записано за ${fmtDay(k)}`}: ${bits.join(', ')}`);
+  return true;
+}
+
 const A = {
   tab(el) {
     ui.tab = el.dataset.tab;
@@ -2037,6 +2085,29 @@ const A = {
   },
 
   // --- активность ---
+  // Читаем буфер обмена, куда команда «В фитнес» положила цифры из «Здоровья».
+  async 'health-paste'() {
+    let text = null;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      /* не дали прочитать — ниже предложим вставить вручную */
+    }
+    if (text == null) {
+      if (!$('.sheet')) {
+        ui.actDate = ui.tab === 'today' ? ui.viewDay : dayKey();
+        openSheet(activitySheet());
+      }
+      const box = $('[data-health-box]');
+      if (box) {
+        box.closest('details').open = true;
+        box.focus();
+      }
+      toast('Не получилось прочитать буфер — вставь текст в поле');
+      return;
+    }
+    applyHealth(text);
+  },
   'activity-sheet'() {
     ui.actDate = ui.tab === 'today' ? ui.viewDay : dayKey();
     openSheet(activitySheet());
@@ -2306,6 +2377,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'photo-input') onPhotoPicked(el);
   else if (el.id === 'import-input') onImportPicked(el);
   else if (el.dataset.set) applySetting(el);
+  else if (el.matches('[data-health-box]') && el.value.trim()) applyHealth(el.value);
   else if (el.dataset.change === 'set-size') {
     const v = intOrNull(el.value);
     if (v) ui.setSize[el.dataset.ex] = clamp(v, 1, 500);
@@ -2320,6 +2392,12 @@ document.addEventListener(
   },
   true,
 );
+
+// Вставили текст из команды в запасное поле — сразу разбираем.
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.matches?.('[data-health-box]') && parseHealthText(el.value)) applyHealth(el.value);
+});
 
 // В поле «сколько раз за подход» при нажатии выделяем число целиком:
 // можно сразу печатать новое, не стирая старое.

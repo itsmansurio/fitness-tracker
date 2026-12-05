@@ -240,3 +240,39 @@ export function niceScale(min, max, target = 4, minStep = 0) {
   }
   return { lo, hi, step };
 }
+
+// ---------- цифры из «Здоровья» ----------
+// Команда iPhone «В фитнес» копирует текст вида
+//   «шаги: 6 500 ккал: 265,4 дата: 05.12.2026».
+// Достаём из него шаги, активные калории и (если есть) дату.
+// Возвращает { steps, kcal, date } или null, если цифр не нашлось.
+export function parseHealthText(text) {
+  const t = String(text || '').replace(/[\u00a0\u202f\u2009]/g, ' ');
+  const numAfter = (re) => {
+    const m = re.exec(t);
+    if (!m) return null;
+    const v = parseFloat(m[1].replace(/\s/g, '').replace(',', '.'));
+    return Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+  };
+  const steps = numAfter(/(?:шаг\S*|steps?)\s*[:=]?\s*(\d{1,3}(?: \d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)/i);
+  const kcal = numAfter(/(?:ккал|kcal|калори\S*|энерги\S*)\s*[:=]?\s*(\d{1,3}(?: \d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?)/i);
+  if (steps == null && kcal == null) return null;
+  let date = null;
+  const d = /(\d{1,2})\.(\d{1,2})\.(\d{2,4})/.exec(t);
+  if (d) {
+    const y = d[3].length === 2 ? 2000 + Number(d[3]) : Number(d[3]);
+    const mo = Number(d[2]);
+    const da = Number(d[1]);
+    if (mo >= 1 && mo <= 12 && da >= 1 && da <= 31) {
+      date = `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+    }
+  } else {
+    const iso = /(\d{4})-(\d{2})-(\d{2})/.exec(t);
+    if (iso) date = iso[0];
+  }
+  return {
+    steps: steps != null && steps <= 200000 ? steps : null,
+    kcal: kcal != null && kcal <= 10000 ? kcal : null,
+    date,
+  };
+}

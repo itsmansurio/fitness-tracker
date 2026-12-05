@@ -1812,3 +1812,21 @@ body.locked #toast {
 .legend .key-move {
   background: var(--c-move);
 }
+
+/* Запасное поле для вставки текста из команды «В фитнес» */
+.paste-box {
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+
+.rules.small {
+  font-size: 14px;
+}
