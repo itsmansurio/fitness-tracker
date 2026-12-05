@@ -1919,3 +1919,84 @@ body.locked #toast {
 .slot.missed {
   opacity: 0.55;
 }
+
+/* ---------- дисциплина ---------- */
+.craving-btn {
+  height: 42px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+
+.week-line {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14px;
+}
+
+.week-line.good {
+  color: var(--good-text);
+  font-weight: 600;
+}
+
+.why {
+  padding: 12px 14px;
+  border-left: 3px solid var(--c-food);
+  border-radius: 0 12px 12px 0;
+  background: var(--surface-2);
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.light-foods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.light-foods .chip-btn {
+  height: auto;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.light-foods .chip-btn span {
+  font-weight: 600;
+}
+
+/* Список сытной еды */
+.fill-list {
+  display: grid;
+}
+
+.fill-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border: 0;
+  border-top: 1px solid var(--hair);
+  background: none;
+  color: var(--ink);
+  font-size: 15px;
+  text-align: left;
+}
+
+.fill-item:first-child {
+  border-top: 0;
+}
+
+.fill-item b {
+  flex: none;
+  color: var(--ink-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+details.tbl summary b {
+  color: var(--ink);
+}

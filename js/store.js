@@ -56,6 +56,7 @@ export function defaults() {
       apiKey: '',
       model: 'claude-opus-5-5',
       hideInstallTip: false,
+      why: '', // «Зачем я это делаю» — показывается, когда тянет сорваться
       lastExport: null, // день, когда последний раз сохраняли копию данных
       backupSnooze: null, // до какого дня не напоминать про копию
       // Режим еды: какой набор приёмов и в какое время (см. MEAL_PRESETS в app.js).

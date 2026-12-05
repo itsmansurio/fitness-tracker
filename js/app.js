@@ -29,7 +29,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '5 декабря, 23:40';
+const APP_VERSION = '6 декабря, 00:30';
 
 let S = patchState(load());
 
@@ -255,7 +255,143 @@ function balanceCard(k, eaten) {
         ? `Потратил = покой и обычные дела ${num(n.base)} + активность ${num(active)}${actOn(k)?.kcal == null ? ' (не записана)' : ''}.`
         : 'Запиши вес и данные о себе — и здесь появится весь расход за день.'}</p>
       ${note ? `<p class="small" style="margin-top:4px">${note}</p>` : ''}
+      ${weekBalanceLine()}
     </section>`;
+}
+
+// ---------- дисциплина ----------
+// Баланс за прошедшие 7 дней (без сегодняшнего): потрачено минус съедено.
+// Считаем только дни, где записана еда. Активность — записанная, а если её нет — цель.
+function weekBalance() {
+  const n = norm();
+  if (!n) return null;
+  const today = dayKey();
+  let total = 0;
+  let count = 0;
+  for (let i = 1; i <= 7; i++) {
+    const k = addDays(today, -i);
+    const eaten = sum(mealsOn(k).map((m) => m.kcal));
+    if (!eaten) continue;
+    total += n.base + (actOn(k)?.kcal ?? S.targets.move) - eaten;
+    count++;
+  }
+  return count ? { total, count, kg: total / 7700 } : null;
+}
+
+function weekBalanceLine() {
+  const b = weekBalance();
+  if (!b) return '';
+  const kg = num(Math.abs(b.kg), 1);
+  return b.total >= 0
+    ? `<p class="week-line good">За ${days(b.count)} ты в минусе на ${num(b.total)} ккал — это около −${kg} кг жира. Один вечер этого не перечеркнёт.</p>`
+    : `<p class="week-line">За ${days(b.count)} ты в плюсе на ${num(-b.total)} ккал. Ничего страшного — просто вернись к норме, без голодовки.</p>`;
+}
+
+// Сколько дней подряд калории в норме (сегодняшний день серию не рвёт, пока он не закончился).
+function foodStreak() {
+  let k = addDays(dayKey(), -1);
+  let n = 0;
+  while (foodStatus(k) === 'ok') {
+    n++;
+    k = addDays(k, -1);
+  }
+  if (foodStatus(dayKey()) === 'ok') n++;
+  return n;
+}
+
+// Лёгкие варианты, когда сильно хочется есть. Нажал — сразу записалось в еду.
+const LIGHT_FOODS = [
+  ['Чай или кофе без сахара', 5, 0, 0, 1],
+  ['Огурцы и помидоры', 40, 2, 0, 8],
+  ['Кефир 1%, стакан', 100, 7, 2, 9],
+  ['Яблоко', 80, 0, 0, 19],
+  ['Творог 5%, 100 г', 120, 17, 5, 3],
+  ['2 варёных яйца', 150, 13, 10, 1],
+];
+
+// Сытная еда с небольшой калорийностью: название, ккал, белки, жиры, углеводы на порцию.
+// Цифры примерные, для обычного приготовления без масла и соусов.
+// Только недорогое, что есть в любом обычном супермаркете.
+const FILLING = [
+  ['Белок — дольше всего держит сытость', [
+    ['Куриная грудка, 150 г', 165, 35, 3, 0],
+    ['Куриные бёдра без кожи, 150 г', 220, 27, 12, 0],
+    ['Минтай мороженый, 200 г', 140, 32, 2, 0],
+    ['Яйца, 2 шт.', 150, 13, 10, 1],
+    ['Творог 5% в пачке, 200 г', 240, 34, 10, 6],
+    ['Фасоль консервированная, полбанки', 200, 12, 1, 35],
+  ]],
+  ['Овощи — много объёма, мало калорий', [
+    ['Салат из капусты без майонеза, 300 г', 80, 5, 0, 14],
+    ['Тёртая морковь или свёкла, 200 г', 80, 2, 0, 18],
+    ['Замороженная овощная смесь, 300 г', 100, 5, 1, 18],
+    ['Огурцы и помидоры, 300 г', 60, 3, 0, 12],
+  ]],
+  ['Гарниры — сытно за счёт клетчатки', [
+    ['Гречка варёная, 200 г', 220, 8, 2, 43],
+    ['Овсянка на воде, 250 г', 220, 8, 4, 38],
+    ['Картофель отварной, 250 г', 200, 5, 0, 43],
+  ]],
+  ['Перекусы', [
+    ['Кефир 1%, стакан', 100, 7, 2, 9],
+    ['Яблоко', 80, 0, 0, 19],
+    ['Банан', 100, 1, 0, 23],
+    ['Сырая морковь, 2 шт.', 60, 1, 0, 14],
+  ]],
+];
+
+function fillingCard() {
+  return `
+    <section class="card">
+      <details class="tbl">
+        <summary><b>Сытно и мало калорий</b> — что есть, чтобы не было голода</summary>
+        <p class="muted small" style="margin-top:6px">Всё это недорого и есть в любом обычном супермаркете. Сытость дают белок, клетчатка и объём: начинай еду с овощей и белка. Масло, майонез, хлеб и сладкое добавляют много калорий, но почти не насыщают. Нажми на продукт — он подставится в «Добавить еду».</p>
+        ${FILLING.map(([title, items], g) => `
+          <h3>${esc(title)}</h3>
+          <div class="fill-list">
+            ${items.map(([name, kcal], i) => `
+              <button class="fill-item" data-act="fill-food" data-g="${g}" data-i="${i}">
+                <span>${esc(name)}</span><b>${kcal} ккал</b>
+              </button>`).join('')}
+          </div>`).join('')}
+      </details>
+    </section>`;
+}
+
+// Экран «Тянет на еду»: напомнить зачем, вода, пауза 10 минут, лёгкие варианты.
+function cravingSheet() {
+  const k = dayKey();
+  const can = budget(k);
+  const eaten = sum(mealsOn(k).map((m) => m.kcal));
+  const left = can != null ? can - eaten : null;
+  const why = S.settings.why;
+  const waitRunning = T.rest?.running && T.rest.label;
+  const foods = LIGHT_FOODS.filter(([, kcal]) => left == null || left <= 0 ? kcal <= 100 : kcal <= Math.max(left, 100));
+  return `
+    ${sheetHead('Тянет на еду')}
+    <p class="muted">Это нормально, тяга приходит волной и через 10–15 минут обычно стихает. Давай по шагам.</p>
+
+    <h3>Зачем я это делаю</h3>
+    ${why ? `<p class="why">${esc(why)}</p>` : ''}
+    <label class="field" style="margin-top:${why ? '8px' : '0'}">
+      <span>${why ? 'Изменить' : 'Напиши для себя одну фразу — она будет здесь каждый раз'}</span>
+      <input maxlength="140" autocomplete="off" placeholder="Например: минус 15 кг к лету, лёгкость и здоровье" value="${esc(why)}" data-set="settings.why" data-type="str">
+    </label>
+
+    <h3>1. Выпей воды</h3>
+    <p class="muted">Жажду часто путают с голодом. Выпей бутылку медленно.</p>
+    <button class="btn block" data-act="craving-water">Выпил бутылку воды</button>
+
+    <h3>2. Подожди 10 минут</h3>
+    <p class="muted">Займись чем-нибудь: пройдись, умойся, почисти зубы — после этого есть хочется меньше.</p>
+    <button class="btn block ${waitRunning ? '' : 'primary'}" data-act="craving-wait" ${waitRunning ? 'disabled' : ''}>${waitRunning ? 'Таймер идёт — смотри внизу экрана' : 'Запустить 10 минут'}</button>
+
+    <h3>3. Всё ещё голоден — лёгкое</h3>
+    <p class="muted">${left == null ? 'Выбери что-то лёгкое.' : left > 0 ? `На сегодня можно ещё ${num(left)} ккал. Выбери лёгкое — нажми, и оно запишется.` : 'Норма на сегодня уже съедена. Если совсем невмоготу — самое лёгкое, без хлеба и сладкого.'}</p>
+    <div class="light-foods">
+      ${foods.map(([name, kcal], i) => `<button class="chip-btn" data-act="craving-food" data-i="${LIGHT_FOODS.findIndex((f) => f[0] === name)}"><span>${esc(name)}</span> · ${kcal} ккал</button>`).join('')}
+    </div>
+    ${weekBalanceLine()}`;
 }
 
 // ---------- режим еды ----------
@@ -317,6 +453,9 @@ function mealPlanBlock(can) {
   } else if (next >= 0) {
     const s = slots[next];
     hint = `Дальше: ${s.name.toLowerCase()} в ${s.time}, около ${num(portion(s))} ккал.`;
+  } else if (nowMin >= 21 * 60) {
+    // Поздний вечер — самое опасное время для срыва.
+    hint = 'Вечер: если захочется есть — лучше кефир, творог или овощи, а не плотный ужин. Тянет сильно — кнопка ниже.';
   }
 
   return `
@@ -606,6 +745,7 @@ function viewToday() {
   const isToday = k === today;
   const d = S.days[k] || { pushups: [], abs: [] };
   const st = streak();
+  const fs = foodStreak();
   const can = budget(k);
   const eaten = sum(mealsOn(k).map((m) => m.kcal));
   const w = latestWeight();
@@ -623,7 +763,9 @@ function viewToday() {
     </header>
     ${weekStrip(k)}
     ${isToday
-      ? (st > 0 ? `<p class="streak"><i></i>Норма выполнена ${days(st)} подряд</p>` : '')
+      ? ((st > 0 || fs > 1)
+        ? `<p class="streak"><i></i>${[st > 0 ? `Тренировки ${days(st)} подряд` : '', fs > 1 ? `калории в норме ${days(fs)} подряд` : ''].filter(Boolean).join(' · ')}</p>`
+        : '')
       : `<p class="past-note">Это прошлый день — всё, что запишешь, попадёт в него.
            <button class="link" data-act="view-day" data-v="${today}">Вернуться к сегодня</button></p>`}
     ${isToday ? installTip() : ''}
@@ -635,7 +777,8 @@ function viewToday() {
         <button class="btn small" data-act="add-meal">Добавить еду</button>
       </div>
       ${can != null
-        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}${isToday ? mealPlanBlock(can) : ''}`
+        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}${isToday ? mealPlanBlock(can) : ''}
+           ${isToday ? `<button class="btn block craving-btn" data-act="craving">Тянет на еду? Нажми сюда</button>` : ''}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
     ${waterCard(k)}
@@ -769,7 +912,8 @@ function viewFood() {
     <section class="card meals">
       <h2>Что съедено</h2>
       ${list}
-    </section>`;
+    </section>
+    ${fillingCard()}`;
 }
 
 // ---------- Вес ----------
@@ -1654,8 +1798,9 @@ function timersChanged() {
   paintTimers();
 }
 
-function startRest(sec) {
-  T.rest = { running: true, dur: sec * 1000, endAt: Date.now() + sec * 1000 };
+// label — подпись на полоске таймера; без неё это обычный отдых между подходами.
+function startRest(sec, label = null) {
+  T.rest = { running: true, dur: sec * 1000, endAt: Date.now() + sec * 1000, label };
   timersChanged();
 }
 
@@ -1695,9 +1840,9 @@ function paintRestbar() {
     return;
   }
   bar.innerHTML = r.done
-    ? `<div class="restbar-in"><b class="grow">Отдых окончен — следующий подход</b><button class="btn small" data-act="rest-reset">Ок</button></div>`
+    ? `<div class="restbar-in"><b class="grow">${r.label ? '10 минут прошло. Голод утих? Если нет — лёгкое, не плотное' : 'Отдых окончен — следующий подход'}</b><button class="btn small" data-act="rest-reset">Ок</button></div>`
     : `<div class="restbar-in">
-        <span>${r.running ? 'Отдых' : 'Пауза'}</span>
+        <span>${r.running ? esc(r.label || 'Отдых') : 'Пауза'}</span>
         <b class="rest-digits grow" data-tick="rest"></b>
         ${r.running
           ? '<button class="btn small" data-act="rest-add">+15 с</button><button class="btn small" data-act="rest-reset">Пропустить</button>'
@@ -1757,10 +1902,10 @@ function tick() {
   const now = Date.now();
   const r = T.rest;
   if (r?.running && now >= r.endAt) {
-    T.rest = { done: true, at: now };
+    T.rest = { done: true, at: now, label: r.label || null };
     beep();
     timersChanged();
-  } else if (r?.done && now - r.at > 10000) {
+  } else if (r?.done && now - r.at > (r.label ? 60000 : 10000)) {
     T.rest = null;
     timersChanged();
   }
@@ -1999,6 +2144,48 @@ const A = {
     render();
     const goal = S.targets.water;
     if (cur < goal && next >= goal) toast('Норма воды на сегодня выполнена');
+  },
+  // --- «Тянет на еду» ---
+  craving() {
+    openSheet(cravingSheet());
+  },
+  'craving-water'() {
+    const k = dayKey();
+    S.water[k] = (S.water[k] || 0) + 1;
+    persist();
+    render();
+    toast(`Записал: ${S.water[k]} ${plural(S.water[k], ['бутылка', 'бутылки', 'бутылок'])} воды за сегодня`);
+  },
+  'craving-wait'() {
+    startRest(600, 'Пауза от еды');
+    closeSheet();
+    toast('10 минут. Займись чем-нибудь — таймер внизу экрана');
+  },
+  'craving-food'(el) {
+    const f = LIGHT_FOODS[Number(el.dataset.i)];
+    if (!f) return;
+    const now = new Date();
+    S.meals.push({
+      id: uid(), date: dayKey(), time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,
+      name: f[0], kcal: f[1], protein: f[2], fat: f[3], carbs: f[4], photoId: null,
+    });
+    persist();
+    closeSheet();
+    render();
+    toast(`Записано: ${f[0]}, ${f[1]} ккал`);
+  },
+  'fill-food'(el) {
+    const f = FILLING[Number(el.dataset.g)]?.[1]?.[Number(el.dataset.i)];
+    if (!f) return;
+    openMealSheet();
+    const form = $('form[data-form="meal"]')?.elements;
+    if (!form) return;
+    form.name.value = f[0];
+    form.kcal.value = f[1];
+    form.protein.value = f[2];
+    form.fat.value = f[3];
+    form.carbs.value = f[4];
+    toast('Подставлено — поправь вес порции, если нужно, и нажми «Сохранить»');
   },
   'meal-preset'(el) {
     const pr = MEAL_PRESETS[el.dataset.v];
