@@ -19,6 +19,7 @@ function patchState(st) {
   st.activity ||= {};
   st.water ||= {};
   st.targets.water ??= 8;
+  st.mealMarks ||= {};
   if (!st.settings.mealPlan?.preset || !Array.isArray(st.settings.mealPlan.times)) {
     st.settings.mealPlan = { preset: 'two', times: ['13:00', '16:30', '19:30'] };
   }
@@ -29,7 +30,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '6 декабря, 00:30';
+const APP_VERSION = '6 декабря, 14:00';
 
 let S = patchState(load());
 
@@ -101,6 +102,7 @@ const ICON = {
   timer: icon('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>'),
   food: icon('<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21v-7M17 14c-1.7 0-3-2-3-5.5S15.5 3 17 3z"/>'),
   weight: icon('<path d="M4 19.5h16M5 15l4-5 4 3 6-8"/>'),
+  bag: icon('<path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>'),
   plan: icon('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'),
   sliders: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
   camera: icon('<path d="M4 9a2.5 2.5 0 0 1 2.5-2.5h1.3L9 4.5h6l1.2 2h1.3A2.5 2.5 0 0 1 20 9v7.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.3"/>'),
@@ -358,6 +360,166 @@ function fillingCard() {
     </section>`;
 }
 
+// ---------- вкладка «Магазин» ----------
+// Что купить и наесться. Порция — как обычно продаётся (пачка, банка, контейнер).
+// Цифры примерные: у разных производителей калорийность немного отличается —
+// точная цифра всегда на упаковке. Формат: название, ккал, белки, жиры, углеводы.
+const SHOP = [
+  {
+    title: 'Наборы, чтобы наесться',
+    note: 'Один продукт часто не насыщает (банан — 15 минут сытости). Бери пару: белок + объём.',
+    items: [
+      ['Творог 2% пачка + кефир 1% стакан', 310, 43, 6, 16],
+      ['Курица гриль, четверть без кожи + огурцы', 290, 39, 10, 8],
+      ['Гречка с курицей из кулинарии + салат из капусты', 470, 30, 14, 59],
+      ['2 яйца + 2 хлебца + помидоры черри', 290, 17, 11, 30],
+      ['Тунец в своём соку + хлебцы + огурец', 250, 33, 2, 24],
+      ['Крабовые палочки + кефир стакан', 280, 19, 4, 29],
+      ['Йогурт питьевой + яблоко', 270, 8, 4, 49],
+    ],
+  },
+  {
+    title: 'Молочное',
+    items: [
+      ['Творог 2%, пачка 200 г', 210, 36, 4, 7],
+      ['Творог 5%, пачка 200 г', 240, 34, 10, 6],
+      ['Кефир 1%, стакан 250 мл', 100, 7, 2, 9],
+      ['Кефир 1%, бутылка 900 мл', 360, 27, 9, 36],
+      ['Ряженка 2,5%, стакан 250 мл', 140, 7, 6, 11],
+      ['Йогурт питьевой, бутылка 270 г', 190, 8, 4, 30],
+      ['Йогурт натуральный без сахара, 125 г', 75, 5, 3, 7],
+      ['Скир или «исландский» йогурт, 140 г', 90, 15, 0, 6],
+      ['Сыр адыгейский, 100 г', 240, 18, 18, 2],
+    ],
+  },
+  {
+    title: 'Готовое мясо, рыба, яйца',
+    items: [
+      ['Курица гриль, четверть без кожи (150 г)', 250, 37, 10, 0],
+      ['Куриная грудка в нарезке, 100 г', 120, 24, 2, 1],
+      ['Тунец в собственном соку, банка', 130, 30, 1, 0],
+      ['Крабовые палочки, упаковка 200 г', 180, 12, 2, 20],
+      ['Яйца варёные, 2 шт.', 150, 13, 10, 1],
+      ['Сельдь в масле, 100 г', 260, 17, 21, 0],
+      ['Ветчина куриная, 100 г', 150, 14, 9, 3],
+    ],
+  },
+  {
+    title: 'Кулинария и готовая еда',
+    items: [
+      ['Гречка с курицей, контейнер 300 г', 390, 25, 12, 45],
+      ['Курица с овощами, контейнер 300 г', 300, 30, 12, 15],
+      ['Салат из капусты (без майонеза), 200 г', 90, 3, 4, 10],
+      ['Винегрет, 200 г', 200, 4, 10, 24],
+      ['Куриный суп, 300 г', 150, 10, 5, 15],
+      ['Борщ, 300 г', 150, 5, 6, 18],
+      ['Сырники, 2 шт.', 300, 18, 12, 30],
+    ],
+  },
+  {
+    title: 'Овощи и фрукты',
+    items: [
+      ['Огурцы, 3 шт. (300 г)', 45, 2, 0, 9],
+      ['Помидоры черри, упаковка 250 г', 45, 2, 0, 10],
+      ['Капуста квашеная, 200 г', 40, 2, 0, 8],
+      ['Морковь сырая, 2 шт.', 60, 1, 0, 14],
+      ['Яблоко', 80, 0, 0, 19],
+      ['Груша', 90, 1, 0, 22],
+      ['Мандарины, 3 шт.', 120, 2, 0, 28],
+      ['Банан', 100, 1, 0, 23],
+    ],
+  },
+  {
+    title: 'Хлеб и снеки',
+    items: [
+      ['Хлебцы цельнозерновые, 3 шт.', 100, 3, 1, 20],
+      ['Хлеб ржаной, 2 куска (60 г)', 130, 4, 1, 26],
+      ['Лаваш тонкий, 1 лист', 180, 6, 1, 37],
+      ['Попкорн без масла и сахара, 30 г', 110, 3, 1, 22],
+      ['Орехи или семечки, горсть 30 г (осторожно — калорийно)', 180, 6, 15, 5],
+    ],
+  },
+  {
+    title: 'Сладкое полегче',
+    note: 'Если тянет на сладкое — лучше это, чем шоколадный батончик.',
+    items: [
+      ['Зефир, 2 шт.', 160, 1, 0, 40],
+      ['Пастила, 50 г', 160, 0, 0, 40],
+      ['Мармелад, 50 г', 160, 0, 0, 40],
+      ['Протеиновый батончик, 50 г', 200, 18, 7, 18],
+      ['Горький шоколад, 2 дольки (20 г)', 110, 2, 8, 7],
+      ['Мороженое пломбир в стаканчике (сливочное легче)', 200, 3, 11, 22],
+    ],
+  },
+  {
+    title: 'Напитки',
+    items: [
+      ['Кола или спрайт «без сахара», 0,5 л', 5, 0, 0, 0],
+      ['Чай или кофе без сахара', 5, 0, 0, 1],
+      ['Кофе с молоком без сахара (капучино, 300 мл)', 110, 6, 6, 9],
+      ['Минеральная вода с лимоном', 0, 0, 0, 0],
+    ],
+  },
+  {
+    title: 'Приготовить дома',
+    items: [
+      ['Куриная грудка, 150 г', 165, 35, 3, 0],
+      ['Куриные бёдра без кожи, 150 г', 220, 27, 12, 0],
+      ['Минтай мороженый, 200 г', 140, 32, 2, 0],
+      ['Гречка варёная, 200 г', 220, 8, 2, 43],
+      ['Овсянка на воде, 250 г', 220, 8, 4, 38],
+      ['Картофель отварной, 250 г', 200, 5, 0, 43],
+      ['Замороженная овощная смесь, 300 г', 100, 5, 1, 18],
+      ['Фасоль консервированная, полбанки', 200, 12, 1, 35],
+    ],
+  },
+];
+
+// Чего лучше не брать: много калорий, а сытости почти нет.
+const SHOP_AVOID = [
+  ['Чипсы, пачка 140 г', 750],
+  ['Шаурма', 700],
+  ['Сок, пакет 1 л', 450],
+  ['Круассан или слойка', 350],
+  ['Шоколадный батончик, 50 г', 250],
+  ['Кола обычная, 0,5 л', 210],
+  ['Сырок глазированный', 180],
+  ['Холодный чай с сахаром, 0,5 л', 150],
+];
+
+function viewShop() {
+  const k = dayKey();
+  const can = budget(k);
+  const left = can != null ? can - sum(mealsOn(k).map((m) => m.kcal)) : null;
+  return `
+    <header class="top">
+      <div>
+        <p class="eyebrow">Что купить и наесться</p>
+        <h1>Магазин</h1>
+      </div>
+    </header>
+    ${left != null ? `<p class="shop-left">${left > 0 ? `Сегодня можно ещё <b>${num(left)} ккал</b>` : 'Норма на сегодня уже съедена — бери самое лёгкое'}</p>` : ''}
+    <p class="muted small" style="margin-bottom:12px">Нажми на продукт — он подставится в «Добавить еду». Калории примерные, точные — на упаковке.</p>
+    ${SHOP.map((g, gi) => `
+      <section class="card">
+        <h2>${esc(g.title)}</h2>
+        ${g.note ? `<p class="muted small">${esc(g.note)}</p>` : ''}
+        <div class="fill-list">
+          ${g.items.map(([name, kcal, p], i) => `
+            <button class="fill-item ${left != null && kcal > left ? 'over' : ''}" data-act="shop-item" data-g="${gi}" data-i="${i}">
+              <span>${esc(name)}${p >= 15 ? ' <em>много белка</em>' : ''}</span><b>${kcal} ккал</b>
+            </button>`).join('')}
+        </div>
+      </section>`).join('')}
+    <section class="card">
+      <h2>Лучше не брать</h2>
+      <p class="muted small">Много калорий, а наедаешься ненадолго.</p>
+      <ul class="explain">
+        ${SHOP_AVOID.map(([name, kcal]) => `<li><span>${esc(name)}</span><b>${kcal} ккал</b></li>`).join('')}
+      </ul>
+    </section>`;
+}
+
 // Экран «Тянет на еду»: напомнить зачем, вода, пауза 10 минут, лёгкие варианты.
 function cravingSheet() {
   const k = dayKey();
@@ -407,67 +569,57 @@ const toMin = (t) => {
   return (h || 0) * 60 + (m || 0);
 };
 
-// Приёмы пищи на сегодня с учётом времени, которое человек поменял в настройках.
+// Приёмы пищи по выбранному режиму: название и доля дневной нормы.
 function mealSlots() {
-  const plan = S.settings.mealPlan;
-  const preset = MEAL_PRESETS[plan.preset] || MEAL_PRESETS.two;
-  return preset.slots.map(([name, time, share], i) => ({ name, time: plan.times[i] || time, share }));
+  const preset = MEAL_PRESETS[S.settings.mealPlan.preset] || MEAL_PRESETS.two;
+  return preset.slots.map(([name, , share]) => ({ name, share }));
 }
 
-// План еды на сегодня: какие приёмы уже были и что дальше, чтобы не было долгого голода.
-function mealPlanBlock(can) {
+// Карточка «Приёмы пищи»: без привязки ко времени — человек сам отмечает, что поел.
+function mealsCard(k) {
+  const can = budget(k);
   const slots = mealSlots();
-  const meals = mealsOn(dayKey());
-  const now = new Date();
-  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const marks = new Set(S.mealMarks[k] || []);
+  const isToday = k === dayKey();
+  const portion = (s) => (can != null ? Math.round((can * s.share) / 100 / 10) * 10 : null);
+  const next = slots.findIndex((s, i) => !marks.has(i));
 
-  // Каждую запись еды относим к ближайшему по времени приёму — но только если она
-  // не дальше 2,5 часа от него. Ночная еда в 00:10 обедом не считается.
-  const done = new Set();
-  for (const m of meals) {
-    let best = 0;
-    slots.forEach((s, i) => {
-      if (Math.abs(toMin(s.time) - toMin(m.time)) < Math.abs(toMin(slots[best].time) - toMin(m.time))) best = i;
-    });
-    if (Math.abs(toMin(slots[best].time) - toMin(m.time)) <= 150) done.add(best);
-  }
-  const missed = (i) => !done.has(i) && toMin(slots[i].time) < nowMin - 90;
-  const portion = (s) => Math.round((can * s.share) / 100 / 10) * 10;
-  const next = slots.findIndex((s, i) => !done.has(i) && toMin(s.time) >= nowMin - 60);
-
-  // Подсказка: долго без еды — предупреждаем, иначе говорим, что дальше.
+  // Подсказка — только сегодня: долго без еды, что дальше, или вечерний совет.
   let hint = '';
   let warn = false;
-  const last = meals.length ? Math.max(...meals.map((m) => toMin(m.time))) : null;
-  if (last == null && slots.length && nowMin >= toMin(slots[0].time) + 60) {
-    hint = `Ты ещё не ел сегодня. Поешь сейчас — ${slots[0].name.toLowerCase()}, около ${num(portion(slots[0]))} ккал. Долгий голод днём — это срыв вечером.`;
-    warn = true;
-  } else if (last != null && nowMin - last >= 300 && nowMin < 22 * 60) {
-    const h = Math.floor((nowMin - last) / 60);
-    const gap = `Без еды уже ${h} ${plural(h, ['час', 'часа', 'часов'])}`;
-    const soon = next >= 0 && toMin(slots[next].time) - nowMin <= 90 ? slots[next] : null;
-    hint = soon
-      ? `${gap}. ${cap(soon.name)} в ${soon.time} — не пропускай и не откладывай, около ${num(portion(soon))} ккал.`
-      : `${gap} — перекуси сейчас, иначе к вечеру будет сильный голод.`;
-    warn = true;
-  } else if (next >= 0) {
-    const s = slots[next];
-    hint = `Дальше: ${s.name.toLowerCase()} в ${s.time}, около ${num(portion(s))} ккал.`;
-  } else if (nowMin >= 21 * 60) {
-    // Поздний вечер — самое опасное время для срыва.
-    hint = 'Вечер: если захочется есть — лучше кефир, творог или овощи, а не плотный ужин. Тянет сильно — кнопка ниже.';
+  if (isToday) {
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const meals = mealsOn(k);
+    const last = meals.length ? Math.max(...meals.map((m) => toMin(m.time))) : null;
+    if (last != null && nowMin - last >= 300 && nowMin < 22 * 60) {
+      const h = Math.floor((nowMin - last) / 60);
+      hint = `Без еды уже ${h} ${plural(h, ['час', 'часа', 'часов'])} — поешь сейчас, иначе к вечеру будет сильный голод.`;
+      warn = true;
+    } else if (nowMin >= 21 * 60 && next < 0) {
+      hint = 'Вечер: если захочется есть — лучше кефир, творог или овощи. Тянет сильно — кнопка «Тянет на еду» в карточке «Калории».';
+    } else if (next >= 0) {
+      const p = portion(slots[next]);
+      hint = `Дальше: ${slots[next].name.toLowerCase()}${p ? `, около ${num(p)} ккал` : ''}. Наедайся нормально — голод потом вернётся вечером.`;
+    }
   }
 
   return `
-    <div class="slots" style="grid-template-columns:repeat(${slots.length},1fr)">
-      ${slots.map((s, i) => `
-        <div class="slot ${done.has(i) ? 'done' : ''} ${missed(i) ? 'missed' : ''} ${i === next ? 'next' : ''}">
-          <span>${esc(s.name)}</span>
-          <b>${esc(s.time)}</b>
-          <small>${done.has(i) ? `${ICON.check}съел` : missed(i) ? 'пропустил' : `~${num(portion(s))}`}</small>
-        </div>`).join('')}
-    </div>
-    ${hint ? `<p class="meal-hint ${warn ? 'warn' : ''}">${warn ? ICON.alert : ''}${esc(hint)}</p>` : ''}`;
+    <section class="card">
+      <div class="row between">
+        <h2>Приёмы пищи</h2>
+        <span class="muted small">нажми, когда поел</span>
+      </div>
+      <div class="slots" style="grid-template-columns:repeat(${slots.length},1fr)">
+        ${slots.map((s, i) => `
+          <button class="slot ${marks.has(i) ? 'done' : ''} ${isToday && i === next ? 'next' : ''}" data-act="meal-mark" data-i="${i}" aria-pressed="${marks.has(i)}">
+            <span>${esc(s.name)}</span>
+            <b>${marks.has(i) ? ICON.check : portion(s) != null ? `~${num(portion(s))}` : '—'}</b>
+            <small>${marks.has(i) ? 'поел' : 'ккал'}</small>
+          </button>`).join('')}
+      </div>
+      ${hint ? `<p class="meal-hint ${warn ? 'warn' : ''}">${warn ? ICON.alert : ''}${esc(hint)}</p>` : ''}
+    </section>`;
 }
 
 // Итог дня для календаря: 'ok' — съедено не больше нормы, 'over' — перебор, null — еда не записана.
@@ -777,10 +929,11 @@ function viewToday() {
         <button class="btn small" data-act="add-meal">Добавить еду</button>
       </div>
       ${can != null
-        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}${isToday ? mealPlanBlock(can) : ''}
+        ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}
            ${isToday ? `<button class="btn block craving-btn" data-act="craving">Тянет на еду? Нажми сюда</button>` : ''}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
     </section>
+    ${mealsCard(k)}
     ${waterCard(k)}
     ${activityCard(k)}
     <section class="card">
@@ -913,7 +1066,7 @@ function viewFood() {
       <h2>Что съедено</h2>
       ${list}
     </section>
-    ${fillingCard()}`;
+    <button class="btn block" data-act="tab" data-tab="shop">${ICON.bag}Что купить и наесться — список</button>`;
 }
 
 // ---------- Вес ----------
@@ -1544,17 +1697,12 @@ function settingsSheet() {
     </div>
     ${numField('Вода: бутылок по 250 мл в день (0 — скрыть)', 'targets.water', S.targets.water, 0, 16)}
 
-    <h3>Время еды</h3>
-    <p class="muted">Чтобы между едой не было долгого голода. На главном экране будет план на день и подсказка, когда пора поесть.</p>
+    <h3>Приёмы пищи</h3>
+    <p class="muted">Сколько раз в день ешь. На главном экране будут плитки — отмечаешь сам, когда поел, время любое.</p>
     <div class="seg" style="margin-top:10px">
       ${Object.entries(MEAL_PRESETS).map(([id, pr]) => `<button type="button" class="${id === S.settings.mealPlan.preset ? 'on' : ''}" data-act="meal-preset" data-v="${id}">${pr.label}</button>`).join('')}
     </div>
-    <div class="grid${mealSlots().length > 3 ? '2' : '3'}">
-      ${mealSlots().map((sl, i) => `
-        <label class="field"><span>${esc(sl.name)} — ${sl.share}%</span>
-          <input type="time" value="${esc(sl.time)}" data-set="settings.mealPlan.times.${i}" data-type="str">
-        </label>`).join('')}
-    </div>
+    <p class="muted small" style="margin-top:8px">${mealSlots().map((sl) => `${esc(sl.name)} — ${sl.share}% нормы`).join(' · ')}</p>
 
     <h3>Тренировки</h3>
     <div class="grid2">
@@ -2019,13 +2167,13 @@ function bindCharts() {
 // =====================================================================
 const TABS = [
   ['today', 'Сегодня', ICON.today],
-  ['timer', 'Таймер', ICON.timer],
   ['food', 'Еда', ICON.food],
+  ['shop', 'Магазин', ICON.bag],
   ['weight', 'Вес', ICON.weight],
   ['plan', 'План', ICON.plan],
 ];
 
-const VIEWS = { today: viewToday, timer: viewTimer, food: viewFood, weight: viewWeight, plan: viewPlan };
+const VIEWS = { today: viewToday, timer: viewTimer, food: viewFood, shop: viewShop, weight: viewWeight, plan: viewPlan };
 
 function render() {
   charts.clear();
@@ -2174,6 +2322,19 @@ const A = {
     render();
     toast(`Записано: ${f[0]}, ${f[1]} ккал`);
   },
+  'shop-item'(el) {
+    const f = SHOP[Number(el.dataset.g)]?.items?.[Number(el.dataset.i)];
+    if (!f) return;
+    openMealSheet();
+    const form = $('form[data-form="meal"]')?.elements;
+    if (!form) return;
+    form.name.value = f[0];
+    form.kcal.value = f[1];
+    form.protein.value = f[2];
+    form.fat.value = f[3];
+    form.carbs.value = f[4];
+    toast('Подставлено — сверь калории с упаковкой и нажми «Сохранить»');
+  },
   'fill-food'(el) {
     const f = FILLING[Number(el.dataset.g)]?.[1]?.[Number(el.dataset.i)];
     if (!f) return;
@@ -2187,10 +2348,22 @@ const A = {
     form.carbs.value = f[4];
     toast('Подставлено — поправь вес порции, если нужно, и нажми «Сохранить»');
   },
+  'meal-mark'(el) {
+    const k = ui.viewDay;
+    const i = Number(el.dataset.i);
+    const marks = new Set(S.mealMarks[k] || []);
+    if (marks.has(i)) marks.delete(i);
+    else marks.add(i);
+    if (marks.size) S.mealMarks[k] = [...marks].sort();
+    else delete S.mealMarks[k];
+    persist();
+    render();
+  },
   'meal-preset'(el) {
     const pr = MEAL_PRESETS[el.dataset.v];
     if (!pr) return;
     S.settings.mealPlan = { preset: el.dataset.v, times: pr.slots.map((s) => s[1]) };
+    S.mealMarks = {}; // отметки старого режима к новым плиткам не подходят
     persist();
     const sheet = $('.sheet');
     const top = sheet?.scrollTop ?? 0;

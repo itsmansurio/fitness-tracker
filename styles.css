@@ -2000,3 +2000,64 @@ body.locked #toast {
 details.tbl summary b {
   color: var(--ink);
 }
+
+/* ---------- приёмы пищи: плитки-кнопки ---------- */
+button.slot {
+  width: 100%;
+  min-height: 74px;
+  color: var(--ink);
+}
+
+button.slot b {
+  display: grid;
+  place-items: center;
+  min-height: 22px;
+}
+
+button.slot.done {
+  border-color: var(--good);
+  background: color-mix(in srgb, var(--good) 12%, var(--surface));
+}
+
+button.slot.done b {
+  color: var(--good-text);
+}
+
+button.slot.done b svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.6;
+}
+
+/* ---------- вкладка «Магазин» ---------- */
+.shop-left {
+  margin: -4px 0 6px;
+  font-size: 16px;
+}
+
+.fill-item em {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--good) 14%, transparent);
+  color: var(--good-text);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 600;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.fill-item.over b {
+  color: var(--crit-text);
+}
+
+.card > h2 + .fill-list,
+.card > p + .fill-list {
+  margin-top: 6px;
+}
+
+.tabbar-in {
+  grid-template-columns: repeat(5, 1fr);
+}
