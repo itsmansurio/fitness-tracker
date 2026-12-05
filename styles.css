@@ -1768,3 +1768,47 @@ body.locked #toast {
 .photo-btn {
   min-height: 96px;
 }
+
+/* Календарь: три точки под кольцом — еда, вода, активность */
+.cal-dots {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+}
+
+.cal-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.cal-dots i.ok {
+  background: var(--c-food);
+}
+
+.cal-dots i.over {
+  background: var(--crit);
+}
+
+.cal-dots i.water {
+  background: var(--c-water);
+}
+
+.cal-dots i.move {
+  background: var(--c-move);
+}
+
+.legend .key-water,
+.legend .key-move {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend .key-water {
+  background: var(--c-water);
+}
+
+.legend .key-move {
+  background: var(--c-move);
+}

@@ -282,7 +282,11 @@ function calendarSheet() {
   const c = 2 * Math.PI * r;
   let full = 0;
   let foodOk = 0;
+  let waterOk = 0;
+  let moveOk = 0;
   let past = 0;
+  const wGoal = S.targets.water;
+  const mGoal = S.targets.move;
   const cells = [];
   for (let i = 0; i < offset; i++) cells.push('<span></span>');
   for (let d = 1; d <= daysInMonth; d++) {
@@ -290,12 +294,17 @@ function calendarSheet() {
     const future = k > today;
     const p = future ? 0 : exProgress(k);
     const food = future ? null : foodStatus(k);
+    const water = !future && wGoal > 0 && (S.water[k] || 0) >= wGoal;
+    const kcal = actOn(k)?.kcal;
+    const move = !future && mGoal > 0 && kcal != null && kcal >= mGoal;
     if (!future) {
       past++;
       if (p >= 1) full++;
       if (food === 'ok') foodOk++;
+      if (water) waterOk++;
+      if (move) moveOk++;
     }
-    const note = future ? '' : `, тренировки ${Math.round(p * 100)}%${food === 'ok' ? ', калории в норме' : food === 'over' ? ', перебор калорий' : ''}`;
+    const note = future ? '' : `, тренировки ${Math.round(p * 100)}%${food === 'ok' ? ', калории в норме' : food === 'over' ? ', перебор калорий' : ''}${water ? ', вода в норме' : ''}${move ? ', активность выполнена' : ''}`;
     cells.push(`
       <button class="cal-day ${k === today ? 'today' : ''} ${p >= 1 ? 'full' : ''}" data-act="cal-day" data-v="${k}" ${future ? 'disabled' : ''}
               aria-label="${esc(fmtDay(k))}${note}">
@@ -304,7 +313,11 @@ function calendarSheet() {
           <circle class="trk" cx="18" cy="18" r="${r}"/>
           ${p > 0 ? `<circle class="val" cx="18" cy="18" r="${r}" stroke-dasharray="${(c * p).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 18 18)"/>` : ''}
         </svg>
-        <i class="${food || ''}"></i>
+        <b class="cal-dots">
+          <i class="${food || ''}"></i>
+          <i class="${water ? 'water' : ''}"></i>
+          <i class="${move ? 'move' : ''}"></i>
+        </b>
       </button>`);
   }
   const title = first.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(' г.', '');
@@ -321,12 +334,17 @@ function calendarSheet() {
     <div class="legend">
       <span><i class="key-ring"></i>кольцо — отжимания и пресс</span>
       <span><i class="key-ok"></i>калории в норме</span>
-      <span><i class="key-over"></i>перебор</span>
+      <span><i class="key-over"></i>перебор калорий</span>
+      <span><i class="key-water"></i>вода</span>
+      <span><i class="key-move"></i>активность</span>
     </div>
+    <p class="muted small" style="margin-top:4px">Точки под кольцом всегда в одном порядке: еда, вода, активность. Нет точки — цель не выполнена или не записана.</p>
     ${past ? `
       <ul class="explain">
         <li><span>Полная норма тренировок</span><b>${full} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>
         <li><span>Калории в норме</span><b>${foodOk} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>
+        ${wGoal ? `<li><span>Вода — норма выпита</span><b>${waterOk} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>` : ''}
+        ${mGoal ? `<li><span>Цель по активности</span><b>${moveOk} из ${past} ${plural(past, ['дня', 'дней', 'дней'])}</b></li>` : ''}
       </ul>` : ''}
     <p class="muted small" style="margin-top:10px">Нажми на день, чтобы открыть его и посмотреть или дописать записи.</p>`;
 }
