@@ -30,7 +30,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '6 декабря, 14:00';
+const APP_VERSION = '6 декабря, 15:00';
 
 let S = patchState(load());
 
@@ -102,6 +102,7 @@ const ICON = {
   timer: icon('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>'),
   food: icon('<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21v-7M17 14c-1.7 0-3-2-3-5.5S15.5 3 17 3z"/>'),
   weight: icon('<path d="M4 19.5h16M5 15l4-5 4 3 6-8"/>'),
+  menu: icon('<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>'),
   bag: icon('<path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>'),
   plan: icon('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'),
   sliders: icon('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
@@ -2165,13 +2166,34 @@ function bindCharts() {
 // =====================================================================
 // ОТРИСОВКА
 // =====================================================================
+// Внизу — только самое нужное. Остальное спрятано в меню «Ещё».
 const TABS = [
   ['today', 'Сегодня', ICON.today],
   ['food', 'Еда', ICON.food],
-  ['shop', 'Магазин', ICON.bag],
-  ['weight', 'Вес', ICON.weight],
-  ['plan', 'План', ICON.plan],
 ];
+
+const MORE = [
+  ['shop', 'Магазин', 'что купить и наесться', ICON.bag],
+  ['weight', 'Вес', 'график, норма калорий', ICON.weight],
+  ['plan', 'План', 'отжимания и пресс по неделям', ICON.plan],
+];
+
+// Меню «Ещё»: спрятанные разделы, календарь и настройки.
+function moreSheet() {
+  const row = (act, extra, label, sub, ic) => `
+    <button class="more-row" data-act="${act}" ${extra}>
+      <i>${ic}</i>
+      <span><b>${label}</b><small>${sub}</small></span>
+      ${ICON.right}
+    </button>`;
+  return `
+    ${sheetHead('Ещё')}
+    <div class="more-list">
+      ${MORE.map(([id, label, sub, ic]) => row('tab', `data-tab="${id}"`, label, sub, ic)).join('')}
+      ${row('calendar', '', 'Календарь', 'выполнено по дням', ICON.plan)}
+      ${row('settings', '', 'Настройки', 'цели, вода, приёмы пищи, ключ', ICON.sliders)}
+    </div>`;
+}
 
 const VIEWS = { today: viewToday, timer: viewTimer, food: viewFood, shop: viewShop, weight: viewWeight, plan: viewPlan };
 
@@ -2185,9 +2207,10 @@ function render() {
     return;
   }
   $('#view').innerHTML = VIEWS[ui.tab]();
+  const inMore = MORE.some(([id]) => id === ui.tab);
   tabbar.innerHTML = `<div class="tabbar-in">${TABS.map(
     ([id, label, ic]) => `<button class="tab ${ui.tab === id ? 'on' : ''}" data-act="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></button>`,
-  ).join('')}</div>`;
+  ).join('')}<button class="tab ${inMore ? 'on' : ''}" data-act="more">${ICON.menu}<span>${inMore ? esc(MORE.find(([id]) => id === ui.tab)[1]) : 'Ещё'}</span></button></div>`;
   paintRestbar();
   paintTimers();
   bindCharts();
@@ -2241,7 +2264,11 @@ function applyHealth(text) {
 }
 
 const A = {
+  more() {
+    openSheet(moreSheet());
+  },
   tab(el) {
+    if ($('.sheet')) closeSheet();
     ui.tab = el.dataset.tab;
     // При переходе на вкладку всегда начинаем с сегодняшнего дня, чтобы
     // случайно не записать что-то в прошлый.

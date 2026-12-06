@@ -2061,3 +2061,58 @@ button.slot.done b svg {
 .tabbar-in {
   grid-template-columns: repeat(5, 1fr);
 }
+
+/* ---------- нижнее меню из трёх кнопок и меню «Ещё» ---------- */
+.tabbar-in {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.more-list {
+  display: grid;
+  gap: 8px;
+}
+
+.more-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 14px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+}
+
+.more-row > i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.more-row > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.more-row b {
+  font-size: 17px;
+}
+
+.more-row small {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.more-row > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
+}
