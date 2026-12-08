@@ -20,6 +20,8 @@ function patchState(st) {
   st.water ||= {};
   st.targets.water ??= 8;
   st.mealMarks ||= {};
+  st.pauseLog ||= [];
+  st.targets.pause ??= 7;
   if (!st.settings.mealPlan?.preset || !Array.isArray(st.settings.mealPlan.times)) {
     st.settings.mealPlan = { preset: 'two', times: ['13:00', '16:30', '19:30'] };
   }
@@ -30,7 +32,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '6 декабря, 15:00';
+const APP_VERSION = '8 декабря';
 
 let S = patchState(load());
 
@@ -801,6 +803,57 @@ function waterCard(k) {
     </section>`;
 }
 
+// ---------- «Уже можно?» ----------
+// Личный счётчик: раз в N дней. Человек сам отмечает «было сегодня»,
+// карточка показывает, можно ли уже, и сколько дней держится.
+// Слова на экране нарочно нейтральные.
+function pauseStats() {
+  const log = S.pauseLog;
+  const today = dayKey();
+  const last = log.at(-1) || null;
+  let best = 0;
+  for (let i = 1; i < log.length; i++) best = Math.max(best, diffDays(log[i - 1].date, log[i].date));
+  const since = last ? diffDays(last.date, today) : null;
+  if (since != null) best = Math.max(best, since);
+  return { last, since, best };
+}
+
+function pauseCard() {
+  const interval = S.targets.pause;
+  if (!interval) return '';
+  const today = dayKey();
+  const { last, since, best } = pauseStats();
+  const allowed = !last || since >= interval;
+  const markedToday = last?.date === today;
+
+  let sub;
+  if (!last) sub = 'Отметь, когда будет, — от этого дня пойдёт отсчёт.';
+  else if (allowed) sub = `Прошло ${days(since)}.`;
+  else sub = `Можно с ${esc(fmtDay(addDays(last.date, interval)))} — ещё ${days(interval - since)}.`;
+
+  // Первые пару часов после отметки — подсказка про тягу к еде.
+  let after = '';
+  if (markedToday && last.time) {
+    const now = new Date();
+    const mins = now.getHours() * 60 + now.getMinutes() - toMin(last.time);
+    if (mins >= 0 && mins <= 120) {
+      after = `<p class="meal-hint warn">${ICON.alert}Ближайший час может сильно тянуть к еде — это нормально. Выпей воды, сходи в душ или пройдись. Если тянет сильно — кнопка «Тянет на еду» в «Калориях».</p>`;
+    }
+  }
+
+  return `
+    <section class="card pause ${allowed ? 'yes' : 'no'}">
+      <h2>Уже можно?</h2>
+      <p class="pause-answer">${allowed ? 'Да' : 'Нет'}</p>
+      <p class="muted">${sub}</p>
+      ${since != null && since > 0 ? `<p class="small" style="margin-top:6px">Держишься ${days(since)}${best > since ? ` · рекорд ${days(best)}` : since >= best && since > 1 ? ' · это твой рекорд' : ''}</p>` : ''}
+      ${after}
+      ${markedToday
+        ? '<button class="link" data-act="pause-undo">Отменить отметку за сегодня</button>'
+        : '<button class="btn block" data-act="pause-mark">Было сегодня</button>'}
+    </section>`;
+}
+
 // Полоска последних семи дней: видно, где норма выполнена, и можно открыть прошлый день.
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
 
@@ -936,6 +989,7 @@ function viewToday() {
     </section>
     ${mealsCard(k)}
     ${waterCard(k)}
+    ${isToday ? pauseCard() : ''}
     ${activityCard(k)}
     <section class="card">
       <div class="row between">
@@ -1697,6 +1751,7 @@ function settingsSheet() {
       ${numField('Шаги в день', 'targets.steps', S.targets.steps, 0, 100000)}
     </div>
     ${numField('Вода: бутылок по 250 мл в день (0 — скрыть)', 'targets.water', S.targets.water, 0, 16)}
+    ${numField('«Уже можно?» — раз в сколько дней (0 — скрыть)', 'targets.pause', S.targets.pause, 0, 30)}
 
     <h3>Приёмы пищи</h3>
     <p class="muted">Сколько раз в день ешь. На главном экране будут плитки — отмечаешь сам, когда поел, время любое.</p>
@@ -2374,6 +2429,23 @@ const A = {
     form.fat.value = f[3];
     form.carbs.value = f[4];
     toast('Подставлено — поправь вес порции, если нужно, и нажми «Сохранить»');
+  },
+  async 'pause-mark'() {
+    const { last, since } = pauseStats();
+    const early = last && since < S.targets.pause;
+    if (early && !(await ask('Отметить? Отсчёт начнётся заново.', 'Отметить'))) return;
+    const now = new Date();
+    S.pauseLog.push({ date: dayKey(), time: `${pad(now.getHours())}:${pad(now.getMinutes())}` });
+    persist();
+    render();
+    toast(early ? 'Записано. Не ругай себя — просто начинаем заново' : 'Записано. Отсчёт пошёл');
+  },
+  'pause-undo'() {
+    if (S.pauseLog.at(-1)?.date !== dayKey()) return;
+    S.pauseLog.pop();
+    persist();
+    render();
+    toast('Отметка убрана');
   },
   'meal-mark'(el) {
     const k = ui.viewDay;

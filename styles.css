@@ -2116,3 +2116,20 @@ button.slot.done b svg {
   height: 20px;
   color: var(--ink-2);
 }
+
+/* ---------- «Уже можно?» ---------- */
+.pause-answer {
+  margin: 4px 0 2px;
+  font-size: 48px;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.pause.yes .pause-answer {
+  color: var(--good-text);
+}
+
+.pause.no .pause-answer {
+  color: var(--crit-text);
+}
