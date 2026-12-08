@@ -32,7 +32,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '8 декабря';
+const APP_VERSION = '8 декабря, вечер';
 
 let S = patchState(load());
 
@@ -104,6 +104,8 @@ const ICON = {
   timer: icon('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>'),
   food: icon('<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21v-7M17 14c-1.7 0-3-2-3-5.5S15.5 3 17 3z"/>'),
   weight: icon('<path d="M4 19.5h16M5 15l4-5 4 3 6-8"/>'),
+  up: icon('<path d="M6 14.5l6-6 6 6"/>'),
+  down: icon('<path d="M6 9.5l6 6 6-6"/>'),
   menu: icon('<circle cx="5.5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18.5" cy="12" r="1.6"/>'),
   bag: icon('<path d="M5 8h14l-1.2 11.2a2 2 0 0 1-2 1.8H8.2a2 2 0 0 1-2-1.8z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>'),
   plan: icon('<rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8 3v4M16 3v4"/>'),
@@ -955,6 +957,18 @@ function viewToday() {
   const can = budget(k);
   const eaten = sum(mealsOn(k).map((m) => m.kcal));
   const w = latestWeight();
+  // Блоки главного экрана — по отдельности, чтобы выводить в порядке, который выбрал человек.
+  const blocks = {
+    balance: balanceCard(k, eaten),
+    pushups: exCard('pushups', d, k),
+    abs: exCard('abs', d, k),
+    calories: caloriesCard(k, can, eaten, isToday),
+    meals: mealsCard(k),
+    water: waterCard(k),
+    pause: isToday ? pauseCard() : '',
+    activity: activityCard(k),
+    weight: weightMini(w),
+  };
   const title = isToday ? 'Сегодня' : k === addDays(today, -1) ? 'Вчера' : cap(keyToDate(k).toLocaleDateString('ru-RU', { weekday: 'long' }));
   return `
     <header class="top">
@@ -975,8 +989,13 @@ function viewToday() {
       : `<p class="past-note">Это прошлый день — всё, что запишешь, попадёт в него.
            <button class="link" data-act="view-day" data-v="${today}">Вернуться к сегодня</button></p>`}
     ${isToday ? installTip() : ''}
-    ${balanceCard(k, eaten)}
-    ${EXS.map((ex) => exCard(ex, d, k)).join('')}
+    ${ui.arrange ? arrangeCard() : blockOrder().map((id) => blocks[id] || '').join('')}
+    ${isToday && !ui.arrange ? backupCard() : ''}
+    ${ui.arrange ? '' : '<button class="link center arrange-link" data-act="arrange">Изменить порядок блоков</button>'}`;
+}
+
+function caloriesCard(k, can, eaten, isToday) {
+  return `
     <section class="card">
       <div class="row between">
         <h2>Калории</h2>
@@ -984,13 +1003,13 @@ function viewToday() {
       </div>
       ${can != null
         ? `${eatStat(can, eaten, 'stat', k)}${calMeter(eaten, can, moveBonus(k))}
-           ${isToday ? `<button class="btn block craving-btn" data-act="craving">Тянет на еду? Нажми сюда</button>` : ''}`
+           ${isToday ? '<button class="btn block craving-btn" data-act="craving">Тянет на еду? Нажми сюда</button>' : ''}`
         : '<p class="muted">Запиши вес — и здесь появится норма на день.</p>'}
-    </section>
-    ${mealsCard(k)}
-    ${waterCard(k)}
-    ${isToday ? pauseCard() : ''}
-    ${activityCard(k)}
+    </section>`;
+}
+
+function weightMini(w) {
+  return `
     <section class="card">
       <div class="row between">
         <div>
@@ -999,8 +1018,47 @@ function viewToday() {
         </div>
         <button class="btn small" data-act="weight-sheet">Записать</button>
       </div>
-    </section>
-    ${isToday ? backupCard() : ''}`;
+    </section>`;
+}
+
+// ---------- порядок блоков на главном экране ----------
+const BLOCKS = [
+  ['balance', 'Съел / Потратил'],
+  ['pushups', 'Отжимания'],
+  ['abs', 'Пресс'],
+  ['calories', 'Калории'],
+  ['meals', 'Приёмы пищи'],
+  ['water', 'Вода'],
+  ['pause', 'Уже можно?'],
+  ['activity', 'Активность'],
+  ['weight', 'Вес'],
+];
+
+// Порядок, который выбрал человек; новые блоки, которых ещё нет в его списке, — в конец.
+function blockOrder() {
+  const ids = BLOCKS.map(([id]) => id);
+  const saved = (S.settings.blockOrder || []).filter((id) => ids.includes(id));
+  return [...saved, ...ids.filter((id) => !saved.includes(id))];
+}
+
+function arrangeCard() {
+  const order = blockOrder();
+  const name = (id) => BLOCKS.find(([b]) => b === id)[1];
+  return `
+    <section class="card">
+      <h2>Порядок блоков</h2>
+      <p class="muted small">Стрелками двигай блок выше или ниже.</p>
+      <div class="arrange-list">
+        ${order.map((id, i) => `
+          <div class="arrange-row">
+            <span>${esc(name(id))}</span>
+            <button class="icon-btn" data-act="block-move" data-id="${id}" data-d="-1" aria-label="Выше: ${esc(name(id))}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button>
+            <button class="icon-btn" data-act="block-move" data-id="${id}" data-d="1" aria-label="Ниже: ${esc(name(id))}" ${i === order.length - 1 ? 'disabled' : ''}>${ICON.down}</button>
+          </div>`).join('')}
+      </div>
+      <button class="btn primary block" data-act="arrange">Готово</button>
+      <button class="link center" style="width:100%" data-act="arrange-reset">Вернуть как было</button>
+    </section>`;
 }
 
 // ---------- Таймер ----------
@@ -2324,6 +2382,7 @@ const A = {
   },
   tab(el) {
     if ($('.sheet')) closeSheet();
+    ui.arrange = false;
     ui.tab = el.dataset.tab;
     // При переходе на вкладку всегда начинаем с сегодняшнего дня, чтобы
     // случайно не записать что-то в прошлый.
@@ -2429,6 +2488,26 @@ const A = {
     form.fat.value = f[3];
     form.carbs.value = f[4];
     toast('Подставлено — поправь вес порции, если нужно, и нажми «Сохранить»');
+  },
+  arrange() {
+    ui.arrange = !ui.arrange;
+    render();
+    if (ui.arrange) $('.arrange-list')?.closest('.card')?.scrollIntoView({ block: 'start' });
+  },
+  'block-move'(el) {
+    const order = blockOrder();
+    const i = order.indexOf(el.dataset.id);
+    const j = i + Number(el.dataset.d);
+    if (i < 0 || j < 0 || j >= order.length) return;
+    [order[i], order[j]] = [order[j], order[i]];
+    S.settings.blockOrder = order;
+    persist();
+    render();
+  },
+  'arrange-reset'() {
+    S.settings.blockOrder = [];
+    persist();
+    render();
   },
   async 'pause-mark'() {
     const { last, since } = pauseStats();

@@ -2133,3 +2133,38 @@ button.slot.done b svg {
 .pause.no .pause-answer {
   color: var(--crit-text);
 }
+
+/* ---------- порядок блоков ---------- */
+.arrange-list {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 4px;
+}
+
+.arrange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.arrange-row span {
+  flex: 1;
+  font-weight: 600;
+}
+
+.arrange-row .icon-btn {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: var(--surface);
+}
+
+.arrange-link {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  text-align: center;
+}
