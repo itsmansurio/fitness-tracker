@@ -32,7 +32,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '8 декабря, вечер';
+const APP_VERSION = '9 декабря';
 
 let S = patchState(load());
 
@@ -1850,16 +1850,21 @@ function settingsSheet() {
 }
 
 // ---------- окно «Еда» ----------
-function photoBox(url) {
-  if (!url) {
+// urls — фото в окне (до двух: еда и, например, этикетка).
+function photoBox(urls) {
+  urls = Array.isArray(urls) ? urls : [];
+  if (!urls.length) {
     return `<button type="button" class="photo-btn" data-act="pick-photo">${ICON.camera}<span>Сфотографировать еду</span><small>или выбрать из галереи</small></button>`;
   }
   return `
-    <img src="${url}" alt="Фото еды">
-    <div class="photo-actions">
-      <button type="button" class="btn small grow" data-act="pick-photo">Другое фото</button>
-      ${S.settings.apiKey ? '<button type="button" class="btn small grow" data-act="ai-run">Посчитать по фото</button>' : ''}
-    </div>`;
+    <div class="photo-grid ${urls.length > 1 ? 'two' : ''}">
+      ${urls.map((u, i) => `
+        <div class="photo-cell">
+          <img src="${u}" alt="Фото ${i + 1}">
+          <button type="button" class="photo-x" data-act="photo-remove" data-i="${i}" aria-label="Убрать фото">${ICON.close}</button>
+        </div>`).join('')}
+    </div>
+    ${urls.length < 2 ? '<button type="button" class="btn small block" data-act="pick-photo">+ Ещё фото — например, этикетка с составом</button>' : ''}`;
 }
 
 function mealSheet(m) {
@@ -1883,10 +1888,10 @@ function mealSheet(m) {
         </div>
       </label>
       <p class="muted small" style="margin-top:6px">${hasKey
-        ? 'Напиши название и нажми «Посчитать» — калории и вес обычной порции подставятся сами. Можно уточнить: «блины, 3 шт» или «гречка 200 г».'
+        ? 'Напиши, что съел, и нажми «Посчитать». Если есть фото — оно учтётся вместе с текстом. Пиши вес, если знаешь: «гречка 200 г», «блины, 3 шт» — посчитаю строго на него.'
         : 'Чтобы калории считались сами по названию или фото, добавь ключ в «Настройки» → «Калории по фото». Пока их можно ввести вручную.'}</p>
       <p class="ai-status" id="ai-status" hidden></p>
-      <div class="photo-box" id="meal-photo" style="margin-top:12px">${photoBox(null)}</div>
+      <div class="photo-box" id="meal-photo" style="margin-top:12px">${photoBox([])}</div>
       <label class="field"><span>Калории, ккал</span><input name="kcal" inputmode="numeric" enterkeyhint="done" autocomplete="off" placeholder="0" value="${val(m?.kcal)}"></label>
       <div class="grid3">
         <label class="field"><span>Белки, г</span><input name="protein" inputmode="numeric" autocomplete="off" value="${val(m?.protein)}"></label>
@@ -1916,7 +1921,7 @@ function openMealSheet(id = null) {
   const ctx = {
     id: m?.id ?? null,
     date: m?.date ?? (ui.tab === 'food' ? ui.foodDate : ui.tab === 'today' ? ui.viewDay : dayKey()),
-    photo: null,
+    photos: [],
     photoDirty: false,
     busy: false,
     aiName: null,
@@ -1926,8 +1931,8 @@ function openMealSheet(id = null) {
   if (m?.photoId) {
     loadPhoto(m.photoId).then((url) => {
       if (!url || ui.meal !== ctx || ctx.photoDirty) return;
-      ctx.photo = url;
-      $('#meal-photo').innerHTML = photoBox(url);
+      ctx.photos = [url];
+      $('#meal-photo').innerHTML = photoBox(ctx.photos);
     });
   }
 }
@@ -1961,9 +1966,10 @@ async function onPhotoPicked(input) {
   try {
     const url = await fileToJpeg(file);
     if (ui.meal !== ctx) return;
-    ctx.photo = url;
+    ctx.photos = [...ctx.photos, url].slice(-2);
     ctx.photoDirty = true;
-    $('#meal-photo').innerHTML = photoBox(url);
+    $('#meal-photo').innerHTML = photoBox(ctx.photos);
+    // Первое фото — сразу считаем. Второе (этикетка) — тоже, уже вместе с первым.
     if (S.settings.apiKey) runEstimate();
   } catch (e) {
     toast(e.message);
@@ -1986,27 +1992,29 @@ function setAiStatus(kind, text) {
   el.append(span);
 }
 
-// Оценка калорий сервисом: по фото (byText = false) или по описанию словами (byText = true).
-async function runEstimate(byText = false) {
+// Оценка калорий сервисом: берём всё, что есть в окне, — фото и написанное — одним запросом.
+// Если написан вес («250 г»), сервис считает строго на него.
+async function runEstimate() {
   const ctx = ui.meal;
   if (!ctx || ctx.busy) return;
   const form = $('form[data-form="meal"]');
   const typed = form.elements.name.value.trim();
-  if (byText && !typed) {
-    toast('Сначала напиши, что съел — например «2 яйца и тост»');
+  // Название, которое сервис сам подставил в прошлый раз, уточнением не считаем.
+  const note = typed && typed !== ctx.aiName ? typed : '';
+  if (!ctx.photos.length && !typed) {
+    toast('Напиши, что съел, или сфотографируй — например «гречка 200 г»');
     form.elements.name.focus();
     return;
   }
-  if (!byText && !ctx.photo) return;
+  const what = ctx.photos.length ? (note ? 'фото и описанию' : 'фото') : 'описанию';
   ctx.busy = true;
-  setAiStatus('busy', byText ? 'Считаю калории по описанию…' : 'Считаю калории по фото…');
+  setAiStatus('busy', `Считаю калории по ${what}…`);
   try {
     const r = await estimateMeal({
       apiKey: S.settings.apiKey,
       model: S.settings.model,
-      ...(byText
-        ? { description: typed }
-        : { imageDataUrl: ctx.photo, hint: typed && typed !== ctx.aiName ? typed : '' }),
+      images: ctx.photos,
+      note: ctx.photos.length ? note : typed,
     });
     if (ui.meal !== ctx) return;
     if (!r.isFood) {
@@ -2020,7 +2028,7 @@ async function runEstimate(byText = false) {
     f.fat.value = r.fat;
     f.carbs.value = r.carbs;
     ctx.aiName = r.name;
-    setAiStatus('ok', `Оценка по ${byText ? 'описанию' : 'фото'}${r.grams ? `: порция около ${r.grams} г` : ''}. ${r.comment} Проверь цифры и поправь, если нужно.`);
+    setAiStatus('ok', `Оценка по ${what}${r.grams ? `: порция ${r.grams} г` : ''}. ${r.comment} Вес не тот? Допиши его в «Что съел» (например «гречка 250 г») и нажми «Посчитать» ещё раз.`);
   } catch (e) {
     if (ui.meal === ctx) setAiStatus('err', e.message);
   } finally {
@@ -2697,12 +2705,19 @@ const A = {
   'ai-run'() {
     runEstimate();
   },
+  'photo-remove'(el) {
+    const ctx = ui.meal;
+    if (!ctx) return;
+    ctx.photos.splice(Number(el.dataset.i), 1);
+    ctx.photoDirty = true;
+    $('#meal-photo').innerHTML = photoBox(ctx.photos);
+  },
   'ai-text'() {
     if (!S.settings.apiKey) {
       toast('Нужен ключ: «Настройки» → «Калории по фото». Пока калории можно ввести вручную');
       return;
     }
-    runEstimate(true);
+    runEstimate();
   },
   'meal-recent'(el) {
     const r = S.meals.find((x) => x.id === el.dataset.id);
@@ -2971,7 +2986,7 @@ const FORMS = {
     if (!ctx) return;
     const kcal = intOrNull(fd.get('kcal'));
     // Нажал «Готово» на клавиатуре сразу после названия — считаем калории, а не сохраняем.
-    if (kcal == null && String(fd.get('name') || '').trim() && S.settings.apiKey) return runEstimate(true);
+    if (kcal == null && String(fd.get('name') || '').trim() && S.settings.apiKey) return runEstimate();
     if (kcal == null || kcal > 10000) return toast('Введи калории числом');
     let m = ctx.id ? S.meals.find((x) => x.id === ctx.id) : null;
     if (!m) {
@@ -2985,15 +3000,19 @@ const FORMS = {
     m.fat = intOrNull(fd.get('fat'));
     m.carbs = intOrNull(fd.get('carbs'));
     let photoLost = false;
-    if (ctx.photoDirty && ctx.photo) {
+    if (ctx.photoDirty && ctx.photos.length) {
       const pid = m.photoId || uid();
       try {
-        await putPhoto(pid, ctx.photo);
+        await putPhoto(pid, ctx.photos[0]);
         m.photoId = pid;
-        photoCache.set(pid, ctx.photo);
+        photoCache.set(pid, ctx.photos[0]);
       } catch {
         photoLost = true;
       }
+    } else if (ctx.photoDirty && m.photoId) {
+      photoCache.delete(m.photoId);
+      delPhoto(m.photoId).catch(() => {});
+      m.photoId = null;
     }
     persist();
     closeSheet();

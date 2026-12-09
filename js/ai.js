@@ -26,6 +26,9 @@ const SYSTEM = [
   'перечисли их в названии. Если точно определить нельзя — дай самую вероятную оценку и',
   'коротко скажи в comment, от чего она сильнее всего зависит (масло, соус, размер порции).',
   'Если это не еда и не напиток — верни is_food=false, нули в числах и объясни в comment.',
+  'Если пользователь указал вес или количество (например «250 г», «2 шт.») — считай строго на',
+  'это количество, не меняй его своей оценкой. Если на фото видна этикетка или упаковка с',
+  'пищевой ценностью на 100 г — бери цифры с неё и пересчитай пропорционально на вес порции.',
   'Если по описанию считаешь обычную порцию, в comment прямо скажи, какую именно',
   '(например: «3 блина по 50 г» или «тарелка 300 г»), чтобы человек мог поправить.',
   'Название и комментарий пиши по-русски: название до 6 слов, комментарий — одно короткое предложение.',
@@ -107,20 +110,28 @@ const int = (v) => Math.max(0, Math.round(Number(v) || 0));
 // Оценивает еду по фото (imageDataUrl, при желании с уточнением hint)
 // или только по описанию словами (description).
 // Возвращает { isFood, name, grams, kcal, protein, fat, carbs, comment }.
-export async function estimateMeal({ apiKey, model, imageDataUrl, hint, description }) {
-  let content;
-  if (imageDataUrl) {
-    const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(imageDataUrl);
+// images — до двух фото (еда и, например, этикетка), note — что написал человек.
+// Всё уходит одним запросом, чтобы сервис видел фото и уточнение вместе.
+export async function estimateMeal({ apiKey, model, images = [], note = '', imageDataUrl, hint, description }) {
+  const pics = [...images, ...(imageDataUrl ? [imageDataUrl] : [])].slice(0, 2);
+  const userText = String(note || hint || description || '').trim();
+  if (!pics.length && !userText) throw new Error('Нужно фото или описание еды.');
+
+  const content = pics.map((url) => {
+    const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(url);
     if (!m) throw new Error('Не удалось прочитать фото.');
-    content = [
-      { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } },
-      { type: 'text', text: `Оцени еду на фото.${hint ? ` Уточнение от пользователя: «${hint}».` : ''}` },
-    ];
-  } else if (description) {
-    content = [{ type: 'text', text: `Оцени еду по описанию: «${description}».` }];
+    return { type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } };
+  });
+  let ask;
+  if (pics.length) {
+    ask = pics.length > 1
+      ? 'Оцени еду. На фото — сама еда и, возможно, этикетка или упаковка с пищевой ценностью.'
+      : 'Оцени еду на фото.';
+    if (userText) ask += ` Уточнение от пользователя — оно важнее того, что видно на фото: «${userText}».`;
   } else {
-    throw new Error('Нужно фото или описание еды.');
+    ask = `Оцени еду по описанию: «${userText}».`;
   }
+  content.push({ type: 'text', text: ask });
 
   const body = {
     model,

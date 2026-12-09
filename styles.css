@@ -2168,3 +2168,41 @@ button.slot.done b svg {
   margin-top: 4px;
   text-align: center;
 }
+
+/* ---------- фото еды: одно или два (еда + этикетка) ---------- */
+.photo-grid {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.photo-grid.two {
+  grid-template-columns: 1fr 1fr;
+}
+
+.photo-cell {
+  position: relative;
+}
+
+.photo-grid.two .photo-cell img {
+  height: 160px;
+}
+
+.photo-x {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+}
+
+.photo-x svg {
+  width: 18px;
+  height: 18px;
+}
