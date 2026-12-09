@@ -32,7 +32,7 @@ function patchState(st) {
 }
 
 // Номер версии — виден внизу настроек, чтобы понять, обновилось ли приложение на телефоне.
-const APP_VERSION = '9 декабря';
+const APP_VERSION = '9 декабря, вечер';
 
 let S = patchState(load());
 
@@ -1969,8 +1969,8 @@ async function onPhotoPicked(input) {
     ctx.photos = [...ctx.photos, url].slice(-2);
     ctx.photoDirty = true;
     $('#meal-photo').innerHTML = photoBox(ctx.photos);
-    // Первое фото — сразу считаем. Второе (этикетка) — тоже, уже вместе с первым.
-    if (S.settings.apiKey) runEstimate();
+    // Сразу не считаем — только по кнопке «Посчитать», чтобы не тратить лишние запросы.
+    if (S.settings.apiKey) setAiStatus('', ctx.photos.length > 1 ? 'Фото добавлено. Допиши вес, если знаешь, и нажми «Посчитать».' : 'Фото добавлено. Можно добавить этикетку и дописать вес — потом нажми «Посчитать».');
   } catch (e) {
     toast(e.message);
   }
